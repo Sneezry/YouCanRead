@@ -1,0 +1,459 @@
+import { describe, expect, test } from "bun:test";
+import {
+  BRIEF_TTL_MS,
+  compressJsonPayload,
+  computeContentFingerprint128,
+  CONTENT_INDEX_TTL_MS,
+  decodeIdentityEntries,
+  decompressJsonPayload,
+  DEFAULT_CACHE_MAX_SIZE_MB,
+  encodeIdentityEntries,
+  isEligibleForContentIndex,
+  MAX_CACHE_MAX_SIZE_MB,
+  MemoryCacheDriver,
+  normalizeCacheMaxSizeMb,
+  PersistentTranslationCache,
+  ROUTE_BUNDLE_TTL_MS,
+  SLIDING_REFRESH_MIN_INTERVAL_MS
+} from "../src/shared/persistentCache.js";
+import type { SerializedIdentityCacheEntry, TranslationBrief } from "../src/shared/types.js";
+
+function makeEntry(
+  idx: number,
+  overrides: Partial<SerializedIdentityCacheEntry> = {}
+): SerializedIdentityCacheEntry {
+  return {
+    exactId: `e_${idx}`,
+    structuralId: `s_${idx}`,
+    contentId: `c_${idx}`,
+    source:
+      overrides.source ??
+      `This is realistic English paragraph number ${idx} explaining how persistent caching saves tokens across browser restarts.`,
+    translated:
+      overrides.translated ??
+      `这是第 ${idx} 段真实的中文译文，用来说明持久化缓存如何在浏览器重启后持续节省 Token 消耗。`,
+    role: overrides.role ?? "paragraph",
+    hasSlots: overrides.hasSlots ?? false,
+    slotCount: overrides.slotCount ?? 1,
+    updatedAt: overrides.updatedAt ?? 1_700_000_000_000 + idx,
+    ...(overrides.ariaRole ? { ariaRole: overrides.ariaRole } : {}),
+    ...(overrides.siblingTokens ? { siblingTokens: overrides.siblingTokens } : {})
+  };
+}
+
+describe("persistentCache compression & compact wire format", () => {
+  test("deflate-raw compresses realistic route bundles significantly and roundtrips losslessly", async () => {
+    const entries: SerializedIdentityCacheEntry[] = Array.from({ length: 60 }, (_, i) =>
+      makeEntry(i, {
+        hasSlots: i % 3 === 0,
+        slotCount: i % 3 === 0 ? 3 : 1,
+        ariaRole: i % 5 === 0 ? "menuitem" : undefined,
+        siblingTokens: i % 5 === 0 ? ["Profile", "Settings", "Sign out"] : undefined
+      })
+    );
+
+    const encoded = encodeIdentityEntries(entries);
+    const { bytes, rawBytes, compressed } = await compressJsonPayload(encoded);
+    expect(compressed).toBe(true);
+    expect(bytes.byteLength).toBeLessThan(rawBytes * 0.45);
+
+    const decodedRaw = await decompressJsonPayload<unknown>(bytes, compressed);
+    const restored = decodeIdentityEntries(decodedRaw);
+    expect(restored).toEqual(entries);
+  });
+
+  test("skips compression for tiny payloads below threshold", async () => {
+    const tiny = { ok: true, v: 1 };
+    const { bytes, rawBytes, compressed } = await compressJsonPayload(tiny);
+    expect(compressed).toBe(false);
+    expect(bytes.byteLength).toBe(rawBytes);
+    expect(await decompressJsonPayload(bytes, compressed)).toEqual(tiny);
+  });
+
+  test("normalizes user cache size limits cleanly within [0, 200] MB", () => {
+    expect(normalizeCacheMaxSizeMb(undefined)).toBe(DEFAULT_CACHE_MAX_SIZE_MB);
+    expect(normalizeCacheMaxSizeMb(Number.NaN)).toBe(DEFAULT_CACHE_MAX_SIZE_MB);
+    expect(normalizeCacheMaxSizeMb(-20)).toBe(0);
+    expect(normalizeCacheMaxSizeMb(0)).toBe(0);
+    expect(normalizeCacheMaxSizeMb(25)).toBe(25);
+    expect(normalizeCacheMaxSizeMb(50)).toBe(50);
+    expect(normalizeCacheMaxSizeMb(500)).toBe(MAX_CACHE_MAX_SIZE_MB);
+  });
+});
+
+describe("persistentCache L1/L2/L3 indexing & polysemy guards", () => {
+  test("L3 eligibility rejects short ambiguous labels and placeholders, accepts self-contained sentences", () => {
+    expect(isEligibleForContentIndex({ source: "Close", role: "ui" })).toBe(false);
+    expect(isEligibleForContentIndex({ source: "Charge", role: "ui" })).toBe(false);
+    expect(isEligibleForContentIndex({ source: "View all comments", role: "ui" })).toBe(false);
+    expect(
+      isEligibleForContentIndex({
+        source: "Search across all repositories and pull requests on GitHub",
+        role: "placeholder"
+      })
+    ).toBe(false);
+
+    expect(
+      isEligibleForContentIndex({
+        source:
+          "Browser extensions can request unlimitedStorage to keep IndexedDB translation caches safely beyond 10 MB.",
+        role: "paragraph"
+      })
+    ).toBe(true);
+
+    expect(
+      isEligibleForContentIndex({
+        source: "这是一个足够长且语义完整的中文长句，用于跨页面内容指纹匹配而不会发生歧义。",
+        role: "paragraph"
+      })
+    ).toBe(true);
+  });
+
+  test("persists and merges L1 route bundles, L2 origin UI bundles, briefs, and origin glossaries", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({ driver, now: () => now });
+
+    const routeScope = "https://example.com/posts/1::zh-CN::gpt-5";
+    const uiScope = "https://example.com::zh-CN::gpt-5";
+    const briefScope = "https://example.com/posts/1::zh-CN";
+    const glossaryScope = "https://example.com::zh-CN";
+
+    await cache.mergeRouteEntries(routeScope, [makeEntry(1), makeEntry(2)], 50);
+    await cache.mergeRouteEntries(
+      routeScope,
+      [makeEntry(2, { translated: "第 2 段已更新译文" }), makeEntry(3)],
+      50
+    );
+
+    const routeEntries = await cache.getRouteEntries(routeScope, 50);
+    expect(routeEntries.length).toBe(3);
+    expect(routeEntries.find((e) => e.exactId === "e_2")?.translated).toBe("第 2 段已更新译文");
+
+    // Different model ID is strictly isolated
+    expect(
+      await cache.getRouteEntries("https://example.com/posts/1::zh-CN::claude-sonnet", 50)
+    ).toEqual([]);
+
+    await cache.mergeOriginUiEntries(
+      uiScope,
+      [makeEntry(10, { source: "Pull requests", translated: "拉取请求", role: "ui" })],
+      50
+    );
+    const uiEntries = await cache.getOriginUiEntries(uiScope, 50);
+    expect(uiEntries).toHaveLength(1);
+    expect(uiEntries[0]?.translated).toBe("拉取请求");
+
+    const brief: TranslationBrief = {
+      domain: "Cryptography",
+      summary: "Joint statement on recent advances in post-quantum cryptography.",
+      tone: "Formal technical",
+      styleRules: ["Keep cryptographic standard names in English"],
+      glossary: [{ source: "ML-KEM", target: "ML-KEM" }]
+    };
+    await cache.putBrief(briefScope, brief, 50);
+    expect(await cache.getBrief(briefScope, 50)).toEqual(brief);
+
+    await cache.mergeOriginGlossary(
+      glossaryScope,
+      [{ source: "Zero-Knowledge", target: "零知识证明" }],
+      50
+    );
+    await cache.mergeOriginGlossary(
+      glossaryScope,
+      [{ source: "Post-Quantum", target: "后量子" }],
+      50
+    );
+    const glossary = await cache.getOriginGlossary(glossaryScope, 50);
+    expect(glossary).toHaveLength(2);
+
+    const stats = await cache.getStats(50);
+    expect(stats.routeBundleCount).toBe(1);
+    expect(stats.originUiBundleCount).toBe(1);
+    expect(stats.briefCount).toBe(1);
+    expect(stats.glossaryCount).toBe(1);
+    expect(stats.totalBytes).toBeGreaterThan(0);
+  });
+
+  test("L3 cross-page content index matches same-origin long text, checks slot shape, and isolates origins", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({ driver, now: () => now });
+
+    const longSentence =
+      "We recommend migrating production services to post-quantum key exchange algorithms before the deadline.";
+    const slottedSentence =
+      "<t0>Important notice:</t0> <t1>All legacy API keys will stop working after December 31, 2026.</t1>";
+
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://docs.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(1, { source: "Short UI", translated: "短界面", role: "ui" }),
+        makeEntry(2, {
+          source: longSentence,
+          translated: "我们建议在截止日期前将生产服务迁移至后量子密钥交换算法。",
+          role: "paragraph"
+        }),
+        makeEntry(3, {
+          source: slottedSentence,
+          translated: "<t0>重要提示：</t0> <t1>所有旧版 API 密钥将于 2026 年 12 月 31 日后停用。</t1>",
+          role: "paragraph",
+          hasSlots: true,
+          slotCount: 2
+        })
+      ]
+    });
+
+    // Only the 2 long eligible entries were indexed; short UI was skipped
+    const statsBefore = await cache.getStats(50);
+    expect(statsBefore.contentEntryCount).toBe(2);
+
+    // Same origin, whitespace-normalized match hits; wrong slotCount or other origin misses
+    const hits = await cache.lookupContentEntries({
+      origin: "https://docs.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      items: [
+        {
+          id: "b1",
+          source: "  " + longSentence.replace(" ", "   "),
+          role: "paragraph",
+          hasSlots: false,
+          slotCount: 1
+        },
+        {
+          id: "b2_ok",
+          source: slottedSentence,
+          role: "paragraph",
+          hasSlots: true,
+          slotCount: 2
+        },
+        {
+          id: "b2_bad_slots",
+          source: slottedSentence,
+          role: "paragraph",
+          hasSlots: true,
+          slotCount: 3
+        }
+      ]
+    });
+
+    expect(hits.b1).toBe("我们建议在截止日期前将生产服务迁移至后量子密钥交换算法。");
+    expect(hits.b2_ok).toBe(
+      "<t0>重要提示：</t0> <t1>所有旧版 API 密钥将于 2026 年 12 月 31 日后停用。</t1>"
+    );
+    expect(hits.b2_bad_slots).toBeUndefined();
+
+    // Different origin must not match
+    const otherOriginHits = await cache.lookupContentEntries({
+      origin: "https://other.example.org",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      items: [
+        {
+          id: "b1",
+          source: longSentence,
+          role: "paragraph",
+          hasSlots: false,
+          slotCount: 1
+        }
+      ]
+    });
+    expect(otherOriginHits).toEqual({});
+
+    // Fingerprint is deterministic 32-hex 128-bit digest
+    const fp = computeContentFingerprint128({
+      source: longSentence,
+      role: "paragraph",
+      hasSlots: false,
+      slotCount: 1
+    });
+    expect(fp).toMatch(/^[0-9a-f]{32}$/);
+
+    // Wait microtask for fire-and-forget touchContentMany hit accounting
+    await Promise.resolve();
+    const statsAfter = await cache.getStats(50);
+    expect(statsAfter.hitCount).toBe(2);
+    expect(statsAfter.savedChars).toBeGreaterThan(100);
+  });
+});
+
+describe("persistentCache TTL expiry, sliding refresh & LRU quota enforcement", () => {
+  test("expires stale bundles and slides TTL forward on active revisits after 6 hours", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({ driver, now: () => now });
+
+    const activeRoute = "https://example.com/active::zh-CN::gpt-5";
+    const coldRoute = "https://example.com/cold::zh-CN::gpt-5";
+    const briefScope = "https://example.com/active::zh-CN";
+
+    await cache.mergeRouteEntries(activeRoute, [makeEntry(1)], 50);
+    await cache.mergeRouteEntries(coldRoute, [makeEntry(2)], 50);
+    await cache.putBrief(
+      briefScope,
+      { domain: "Tech", summary: "Summary", tone: "Neutral", styleRules: [], glossary: [] },
+      50
+    );
+
+    // Advance 10 days (past SLIDING_REFRESH_MIN_INTERVAL_MS, within 14d route TTL, past 7d brief TTL)
+    now += 10 * 24 * 60 * 60 * 1000;
+    expect(await cache.getBrief(briefScope, 50)).toBeNull();
+    expect(await cache.getRouteEntries(activeRoute, 50)).toHaveLength(1);
+    await Promise.resolve(); // allow fire-and-forget sliding touch
+
+    // Advance another 6 days (total 16 days from write: coldRoute expired, activeRoute still alive!)
+    now += 6 * 24 * 60 * 60 * 1000;
+    expect(await cache.getRouteEntries(coldRoute, 50)).toEqual([]);
+    expect(await cache.getRouteEntries(activeRoute, 50)).toHaveLength(1);
+
+    // Advance past 14 days from last active revisit -> activeRoute expires too
+    now += ROUTE_BUNDLE_TTL_MS + 1000;
+    expect(await cache.getRouteEntries(activeRoute, 50)).toEqual([]);
+  });
+
+  test("dual-watermark LRU evicts oldest entries first and preserves recently touched entries", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    // Small deterministic cap (6 KB) with compression disabled so byte accounting is predictable
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true,
+      maxBytesOverride: 6 * 1024
+    });
+
+    // Write 10 route bundles across advancing timestamps (~1 KB each)
+    for (let i = 0; i < 10; i++) {
+      now += SLIDING_REFRESH_MIN_INTERVAL_MS + 1000;
+      const entries = [makeEntry(i * 2), makeEntry(i * 2 + 1)];
+      await cache.mergeRouteEntries(`https://site.test/p/${i}::zh-CN::gpt-5`, entries, 50);
+
+      // Keep route 0 hot by touching it halfway through!
+      if (i === 5) {
+        now += 1000;
+        const hot = await cache.getRouteEntries("https://site.test/p/0::zh-CN::gpt-5", 50);
+        expect(hot).toHaveLength(2);
+        await Promise.resolve();
+      }
+    }
+
+    const stats = await cache.getStats(50);
+    expect(stats.totalBytes).toBeLessThanOrEqual(6 * 1024);
+
+    // Route 1 (oldest untouched) should be evicted, while route 9 (newest) must survive
+    expect(await cache.getRouteEntries("https://site.test/p/1::zh-CN::gpt-5", 50)).toEqual([]);
+    expect(await cache.getRouteEntries("https://site.test/p/9::zh-CN::gpt-5", 50)).toHaveLength(2);
+    // Route 0 was touched at i=5 so it survived ahead of older untouched routes 1..4
+    expect(await cache.getRouteEntries("https://site.test/p/0::zh-CN::gpt-5", 50)).toHaveLength(2);
+  });
+
+  test("lowering cache limit reclaims storage immediately, and 0 MB disables & wipes cache", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true,
+      bytesPerMb: 1024 // treat 1 MB setting unit as 1 KB for fast deterministic shrink verification
+    });
+
+    // Populate several routes + L3 entries (~35 KB under a 50-unit cap)
+    for (let i = 0; i < 5; i++) {
+      now += 10_000;
+      const entries = Array.from({ length: 10 }, (_, j) => makeEntry(i * 100 + j));
+      await cache.mergeRouteEntries(`https://shrink.test/r/${i}::zh-CN::gpt-5`, entries, 50);
+      await cache.indexContentFromIdentityEntries({
+        origin: "https://shrink.test",
+        targetLanguage: "zh-CN",
+        modelId: "gpt-5",
+        entries,
+        maxSizeMb: 50
+      });
+    }
+
+    const before = await cache.getStats(50);
+    expect(before.totalBytes).toBeGreaterThan(10 * 1024);
+    expect(before.routeBundleCount).toBe(5);
+    expect(before.contentEntryCount).toBe(50);
+
+    // Lowering cap from 50 -> 10 reclaims storage immediately down to <= 80% of 10 KB
+    const shrunk = await cache.enforceLimit(10);
+    expect(shrunk.enabled).toBe(true);
+    expect(shrunk.totalBytes).toBeLessThanOrEqual(10 * 1024);
+    expect(shrunk.totalBytes).toBeLessThan(before.totalBytes);
+    // Newest route r/4 survives while oldest route r/0 was evicted
+    expect(await cache.getRouteEntries("https://shrink.test/r/4::zh-CN::gpt-5", 10)).toHaveLength(
+      10
+    );
+    expect(await cache.getRouteEntries("https://shrink.test/r/0::zh-CN::gpt-5", 10)).toEqual([]);
+
+    // Disabling with 0 MB clears everything immediately and makes future writes no-op
+    const disabled = await cache.enforceLimit(0);
+    expect(disabled.enabled).toBe(false);
+    expect(disabled.totalBytes).toBe(0);
+    expect(disabled.bundleCount).toBe(0);
+    expect(disabled.contentEntryCount).toBe(0);
+
+    await cache.mergeRouteEntries("https://shrink.test/new::zh-CN::gpt-5", [makeEntry(999)], 0);
+    expect(await cache.getRouteEntries("https://shrink.test/new::zh-CN::gpt-5", 0)).toEqual([]);
+    expect((await cache.getStats(0)).totalBytes).toBe(0);
+
+    // Also ensure expired L3 entries do not return after CONTENT_INDEX_TTL_MS
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://ttl.test",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      entries: [makeEntry(777)]
+    });
+    now += CONTENT_INDEX_TTL_MS + 1;
+    const expiredHits = await cache.lookupContentEntries({
+      origin: "https://ttl.test",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      items: [
+        {
+          id: "q1",
+          source: makeEntry(777).source,
+          role: "paragraph",
+          hasSlots: false,
+          slotCount: 1
+        }
+      ]
+    });
+    expect(expiredHits).toEqual({});
+  });
+
+  test("keeps BRIEF_TTL_MS shorter than ROUTE_BUNDLE_TTL_MS and sweeps expired records before LRU", async () => {
+    expect(BRIEF_TTL_MS).toBeLessThan(ROUTE_BUNDLE_TTL_MS);
+
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true,
+      maxBytesOverride: 4 * 1024
+    });
+
+    // Write 3 bundles that will soon expire
+    for (let i = 0; i < 3; i++) {
+      await cache.mergeRouteEntries(`https://exp.test/old/${i}::zh-CN::gpt-5`, [makeEntry(i)], 50);
+    }
+
+    // Advance past route TTL, then write a fresh bundle that pushes past watermark
+    now += ROUTE_BUNDLE_TTL_MS + 10_000;
+    await cache.mergeRouteEntries("https://exp.test/fresh::zh-CN::gpt-5", [makeEntry(99)], 50);
+
+    const stats = await cache.getStats(50);
+    expect(stats.routeBundleCount).toBe(1);
+    expect(await cache.getRouteEntries("https://exp.test/fresh::zh-CN::gpt-5", 50)).toHaveLength(1);
+  });
+});

@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "YouCanRead",
+  "version": "0.1.0",
+  "description": "基于大语言模型、全文上下文分析与知识检索的原生体验网页翻译插件",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "unlimitedStorage",
+    "scripting",
+    "activeTab",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://github.com/*",
+    "https://api.github.com/*",
+    "https://*.githubcopilot.com/*",
+    "https://models.github.ai/*",
+    "https://*.wikipedia.org/*",
+    "https://www.wikidata.org/*",
+    "https://html.duckduckgo.com/*"
+  ]
+}
