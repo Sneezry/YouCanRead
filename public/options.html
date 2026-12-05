@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouCanRead 设置</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <img class="logo" src="icons/icon-48.png" alt="YouCanRead" width="36" height="36" />
+        <div>
+          <h1 class="title">YouCanRead</h1>
+          <p class="subtitle">右键任意网页选择「<span id="menu-preview">YouCanRead：翻译为简体中文</span>」即可翻译</p>
+        </div>
+      </header>
+
+      <section class="settings-card" aria-label="插件设置">
+        <!-- 设置 1：登录 GitHub -->
+        <div class="setting-row">
+          <div class="setting-label">
+            <span class="setting-title">1. 登录 GitHub</span>
+            <span class="setting-desc">使用你的 GitHub 账号与 Copilot 订阅额度进行翻译</span>
+          </div>
+          <div class="setting-control">
+            <div id="auth-signed-out">
+              <button id="btn-github-login" class="btn btn-primary" type="button">
+                登录 GitHub
+              </button>
+            </div>
+
+            <div id="auth-device-flow" class="device-box" hidden>
+              <div class="device-code-row">
+                <span class="device-hint">一次性授权码：</span>
+                <code id="device-code" class="device-code">----</code>
+              </div>
+              <div class="device-actions">
+                <button id="btn-open-verify" class="btn btn-primary" type="button">
+                  复制验证码并前往 GitHub 授权
+                </button>
+                <button id="btn-cancel-login" class="btn btn-secondary" type="button">
+                  取消
+                </button>
+              </div>
+              <p id="device-status" class="status-text">等待在 GitHub 完成授权…</p>
+            </div>
+
+            <div id="auth-signed-in" class="account-row" hidden>
+              <div class="account-info">
+                <img id="user-avatar" class="avatar" src="" alt="" width="32" height="32" />
+                <div class="account-meta">
+                  <span id="user-name" class="account-name"></span>
+                  <span id="user-provider" class="account-badge"></span>
+                </div>
+              </div>
+              <button id="btn-github-logout" class="btn btn-secondary" type="button">
+                退出登录
+              </button>
+            </div>
+
+            <p id="auth-error" class="error-text" hidden></p>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- 设置 2：设置大语言模型 -->
+        <div class="setting-row">
+          <div class="setting-label">
+            <label class="setting-title" for="select-model">2. 设置大语言模型</label>
+            <span class="setting-desc">选择用于上下文理解与网页翻译的模型</span>
+          </div>
+          <div class="setting-control">
+            <div class="inline-field">
+              <select id="select-model" class="select" disabled>
+                <option value="">请先登录 GitHub</option>
+              </select>
+              <button
+                id="btn-refresh-models"
+                class="btn btn-secondary"
+                type="button"
+                disabled
+                title="重新获取账号可用模型列表"
+              >
+                刷新
+              </button>
+            </div>
+            <p id="model-status" class="status-text" hidden></p>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- 设置 3：设置目标语言 -->
+        <div class="setting-row">
+          <div class="setting-label">
+            <label class="setting-title" for="select-language">3. 设置目标语言</label>
+            <span class="setting-desc">网页翻译的目标语言，同时更新右键菜单名称</span>
+          </div>
+          <div class="setting-control">
+            <select id="select-language" class="select"></select>
+            <p id="language-status" class="status-text" hidden></p>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- 设置 4：翻译进度通知 -->
+        <div class="setting-row">
+          <div class="setting-label">
+            <label class="setting-title" for="toggle-notifications">4. 翻译进度通知</label>
+            <span class="setting-desc">使用 Chrome 原生系统通知（带进度条）显示翻译进度与状态提示，默认关闭</span>
+          </div>
+          <div class="setting-control">
+            <label class="toggle-row" for="toggle-notifications">
+              <input
+                id="toggle-notifications"
+                class="toggle-input"
+                type="checkbox"
+                role="switch"
+                aria-checked="false"
+              />
+              <span class="toggle-switch" aria-hidden="true"></span>
+              <span id="notifications-label" class="toggle-label">已关闭</span>
+            </label>
+            <p id="notifications-status" class="status-text" hidden></p>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- 设置 5：持久化翻译缓存 -->
+        <div class="setting-row">
+          <div class="setting-label">
+            <label class="setting-title" for="select-cache-limit">5. 持久化翻译缓存</label>
+            <span class="setting-desc">
+              使用本地 IndexedDB（deflate 压缩）持久保存译文与页面上下文，跨会话秒开复用；自动按 TTL 过期（7–30 天）与 LRU 上限清理，上限控制为 200 MB 以兼顾读写性能
+            </span>
+          </div>
+          <div class="setting-control">
+            <div class="inline-field">
+              <select id="select-cache-limit" class="select"></select>
+              <button
+                id="btn-clear-cache"
+                class="btn btn-secondary"
+                type="button"
+                title="清空本地所有持久化翻译缓存"
+              >
+                清空缓存
+              </button>
+            </div>
+            <div id="cache-usage-box" class="cache-usage-box">
+              <div class="cache-usage-top">
+                <span id="cache-usage-summary" class="cache-usage-summary">正在读取缓存统计…</span>
+                <span id="cache-usage-ratio" class="cache-usage-ratio"></span>
+              </div>
+              <div class="cache-bar" role="progressbar" aria-label="持久化缓存占用比例">
+                <div id="cache-bar-fill" class="cache-bar-fill" style="width: 0%"></div>
+              </div>
+              <div id="cache-usage-detail" class="cache-usage-detail"></div>
+            </div>
+            <p id="cache-status" class="status-text" hidden></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-card usage-card" aria-label="Token 消耗统计">
+        <div class="usage-header">
+          <div class="setting-label">
+            <h2 class="setting-title usage-heading">Token 消耗统计</h2>
+            <span class="setting-desc">按模型汇总 Copilot / GitHub Models 返回的实际 Token 用量与 KV 缓存命中</span>
+          </div>
+          <a
+            id="link-usage-detail"
+            class="btn btn-secondary btn-sm link-btn"
+            href="usage.html"
+            target="_blank"
+            rel="noopener"
+          >
+            查看各网页详情 →
+          </a>
+        </div>
+
+        <div class="usage-kpi-grid" id="usage-kpi-grid">
+          <div class="kpi-tile">
+            <span class="kpi-label">总 Token</span>
+            <strong class="kpi-value" id="usage-total-tokens">0</strong>
+            <span class="kpi-sub" id="usage-total-requests">0 次请求</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">输入 Token</span>
+            <strong class="kpi-value" id="usage-input-tokens">0</strong>
+            <span class="kpi-sub" id="usage-cache-rate">缓存命中 0%</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">输出 Token</span>
+            <strong class="kpi-value" id="usage-output-tokens">0</strong>
+            <span class="kpi-sub" id="usage-reasoning-sub">正文与摘要输出</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">已统计网页</span>
+            <strong class="kpi-value" id="usage-page-count">0</strong>
+            <span class="kpi-sub" id="usage-model-count">0 个模型</span>
+          </div>
+        </div>
+
+        <div id="usage-empty" class="usage-empty">
+          暂无 Token 消耗记录。在任意网页右键翻译后，将自动按模型与网页记录真实 Token 消耗。
+        </div>
+
+        <div id="usage-model-table-wrap" class="usage-table-wrap" hidden>
+          <table class="usage-table" aria-label="按模型统计 Token 消耗">
+            <thead>
+              <tr>
+                <th>模型</th>
+                <th class="num">输入 (缓存命中)</th>
+                <th class="num">输出</th>
+                <th class="num">总计</th>
+                <th class="num">请求</th>
+              </tr>
+            </thead>
+            <tbody id="usage-model-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="usage-footer">
+          <span id="usage-updated" class="status-text">尚未产生统计记录</span>
+          <button id="btn-clear-usage" class="btn btn-ghost-danger btn-sm" type="button" hidden>
+            清空统计
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

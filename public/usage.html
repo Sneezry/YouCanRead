@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouCanRead · Token 消耗详情</title>
+    <link rel="stylesheet" href="usage.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="top-header">
+        <div class="brand">
+          <img class="logo" src="icons/icon-48.png" alt="YouCanRead" width="38" height="38" />
+          <div>
+            <h1 class="title">Token 消耗详情</h1>
+            <p class="subtitle">
+              实时记录 Copilot / GitHub Models 返回的实际 Token 消耗、KV 缓存命中率与每个网页的详细拆分
+            </p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a class="btn btn-secondary btn-sm link-btn" href="options.html">← 返回设置</a>
+          <button id="btn-export-json" class="btn btn-secondary btn-sm" type="button" disabled>
+            导出 JSON
+          </button>
+          <button id="btn-clear-all" class="btn btn-ghost-danger btn-sm" type="button" disabled>
+            清空统计
+          </button>
+        </div>
+      </header>
+
+      <!-- 全局汇总指标 -->
+      <section class="kpi-grid" aria-label="总体汇总">
+        <div class="kpi-card">
+          <span class="kpi-label">总消耗 Token</span>
+          <strong class="kpi-value" id="kpi-total-tokens">0</strong>
+          <span class="kpi-sub" id="kpi-total-sub">0 次 API 请求</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">输入 Token</span>
+          <strong class="kpi-value" id="kpi-input-tokens">0</strong>
+          <span class="kpi-sub" id="kpi-uncached-sub">未命中缓存 0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">KV 缓存命中</span>
+          <strong class="kpi-value kpi-ok" id="kpi-cached-tokens">0</strong>
+          <span class="kpi-sub" id="kpi-cache-rate-sub">命中率 0%</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">输出 Token</span>
+          <strong class="kpi-value" id="kpi-output-tokens">0</strong>
+          <span class="kpi-sub" id="kpi-reasoning-sub">正文与摘要输出</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">覆盖范围</span>
+          <strong class="kpi-value" id="kpi-pages-count">0</strong>
+          <span class="kpi-sub" id="kpi-scope-sub">0 个站点 · 0 个模型</span>
+        </div>
+      </section>
+
+      <!-- 按模型统计 -->
+      <section class="card" aria-label="按模型统计">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">按模型统计</h2>
+            <p class="card-desc">点击任意模型行可筛选下方对应网页明细，再次点击取消筛选</p>
+          </div>
+          <span class="meta-text" id="usage-updated-at">尚未产生统计记录</span>
+        </div>
+
+        <div id="models-empty" class="empty-box">
+          暂无模型消耗记录。请在任意网页右键使用 YouCanRead 翻译，完成后这里会自动展示各模型真实 Token 统计。
+        </div>
+
+        <div id="models-table-wrap" class="table-wrap" hidden>
+          <table class="data-table models-table" aria-label="各模型 Token 统计表">
+            <thead>
+              <tr>
+                <th>模型</th>
+                <th class="num">网页数</th>
+                <th class="num">请求 (上下文 / 翻译)</th>
+                <th class="num">输入 Token</th>
+                <th class="num">缓存命中 (命中率)</th>
+                <th class="num">输出 Token</th>
+                <th class="num">总 Token</th>
+                <th class="num">最近使用</th>
+              </tr>
+            </thead>
+            <tbody id="models-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 每个网页详细消耗 -->
+      <section class="card" aria-label="每个网页详细 Token 消耗">
+        <div class="card-header">
+          <div class="card-title-row">
+            <h2 class="card-title">各网页详细消耗</h2>
+            <span class="count-pill" id="pages-count-badge">0 个网页</span>
+          </div>
+          <div class="bar-legend" aria-label="色条图例">
+            <span class="legend-item"><i class="dot dot-cached"></i>缓存命中输入</span>
+            <span class="legend-item"><i class="dot dot-input"></i>未缓存输入</span>
+            <span class="legend-item"><i class="dot dot-output"></i>输出</span>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <input
+            id="filter-search"
+            class="input search-input"
+            type="search"
+            placeholder="搜索网页标题、URL、域名或模型…"
+            aria-label="搜索网页"
+          />
+          <select id="filter-model" class="select filter-select" aria-label="按模型筛选">
+            <option value="">全部模型</option>
+          </select>
+          <select id="filter-host" class="select filter-select" aria-label="按站点筛选">
+            <option value="">全部站点</option>
+          </select>
+          <select id="sort-pages" class="select filter-select" aria-label="排序方式">
+            <option value="recent">按最近使用排序</option>
+            <option value="total">按总 Token 降序</option>
+            <option value="input">按输入 Token 降序</option>
+            <option value="output">按输出 Token 降序</option>
+            <option value="cache-rate">按缓存命中率降序</option>
+            <option value="requests">按请求次数降序</option>
+          </select>
+          <button id="btn-reset-filters" class="btn btn-secondary btn-sm" type="button" hidden>
+            重置筛选
+          </button>
+        </div>
+
+        <div id="active-filter-banner" class="filter-banner" hidden></div>
+
+        <div id="pages-empty" class="empty-box">
+          暂无网页 Token 消耗记录。
+        </div>
+
+        <div id="pages-table-wrap" class="table-wrap" hidden>
+          <table class="data-table pages-table" aria-label="各网页详细 Token 消耗表">
+            <thead>
+              <tr>
+                <th>网页</th>
+                <th>使用模型</th>
+                <th class="num">输入 / 缓存命中</th>
+                <th class="num">输出</th>
+                <th class="num">总 Token</th>
+                <th class="num">请求</th>
+                <th class="num">最近翻译</th>
+              </tr>
+            </thead>
+            <tbody id="pages-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="usage.js"></script>
+  </body>
+</html>
