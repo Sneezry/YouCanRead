@@ -1,7 +1,17 @@
-import { formatContextMenuTitle, getTargetLanguage } from "../shared/languages.js";
-import { getPersistentCache, normalizeCacheMaxSizeMb } from "../shared/persistentCache.js";
+import { t } from "../shared/i18n.js";
+import {
+  getTargetLanguage,
+  getTargetLanguageLabel
+} from "../shared/languages.js";
+import {
+  getPersistentCache,
+  normalizeCacheMaxSizeMb,
+  SLIDING_REFRESH_MIN_INTERVAL_MS
+} from "../shared/persistentCache.js";
+import { contextStageToProgress } from "../shared/progress.js";
 import { KEEPALIVE_PORT_NAME } from "../shared/runtimeMessaging.js";
 import {
+  ensureInitialSettings,
   getCachedBriefFromSession,
   getDeviceFlowState,
   getOriginGlossaryFromSession,
@@ -30,10 +40,16 @@ import type {
   ContentMessage,
   ModelOption,
   PageDigest,
-  TranslationBrief
+  TranslationBrief,
+  TriggerTranslationMode
 } from "../shared/types.js";
 import { extractOriginSafe, extractRouteSignature } from "../shared/urlRoute.js";
 import { analyzePageContext } from "./contextAnalyzer.js";
+import {
+  CONTEXT_MENU_ID,
+  ContextMenuController,
+  resolveContextMenuMode
+} from "./contextMenuController.js";
 import {
   fetchAvailableModels,
   fetchGitHubUser,
@@ -41,17 +57,16 @@ import {
   requestDeviceCode,
   resolveInferenceSession
 } from "./githubAuth.js";
-import { contextStageToProgress, ProgressNotifier } from "./progressNotifier.js";
+import { TabProgressTracker } from "./tabProgressTracker.js";
 import { translateBatch } from "./translator.js";
 
-const CONTEXT_MENU_ID = "youcanread-translate-page";
-const BRIEF_CACHE_TTL_MS = 30 * 60 * 1000;
+const BRIEF_URL_CACHE_MAX_ENTRIES = 50;
 const BRIEF_DEFERRED_TIMEOUT_MS = 90_000;
 const SW_KEEPALIVE_INTERVAL_MS = 20_000;
 
 interface CachedBriefEntry {
   brief: TranslationBrief;
-  createdAt: number;
+  lastUsedAt: number;
 }
 
 interface BriefDeferred {
@@ -108,8 +123,15 @@ async function withSwKeepalive<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-const progressNotifier = new ProgressNotifier({
-  isEnabled: async () => (await getSettings()).enableNotifications
+const tabProgressTracker = new TabProgressTracker({
+  onStateChange: (tabId) => {
+    void contextMenuController.syncForTab(tabId);
+  }
+});
+
+const contextMenuController = new ContextMenuController({
+  getTargetLanguage: async () => (await getSettings()).targetLanguage,
+  getTabState: (tabId) => tabProgressTracker.getTabState(tabId)
 });
 
 function briefKey(tabId: number | undefined, sessionId: string): string {
@@ -178,7 +200,7 @@ function abortSession(sessionId: string): void {
       sessionBriefDeferreds.delete(key);
     }
   }
-  void progressNotifier.clearSession(sessionId);
+  void tabProgressTracker.clearSession(sessionId);
 }
 
 function rememberSessionPageMeta(sessionId: string, meta: SessionPageMeta): void {
@@ -199,7 +221,7 @@ function abortTabSessions(tabId: number): void {
     }
     tabSessionIds.delete(tabId);
   }
-  void progressNotifier.clearTab(tabId);
+  void tabProgressTracker.clearTab(tabId);
 }
 
 function buildUiCacheKey(origin: string, targetLanguage: string, modelId: string): string | null {
@@ -216,39 +238,6 @@ function buildRouteIdentityScopeKey(
   const trimmed = routeKey.trim();
   if (!trimmed) return null;
   return `${trimmed}::${targetLanguage}::${modelId || "default"}`;
-}
-
-async function syncContextMenu(): Promise<void> {
-  const settings = await getSettings();
-  const title = formatContextMenuTitle(settings.targetLanguage);
-  await new Promise<void>((resolve) => {
-    chrome.contextMenus.removeAll(() => {
-      chrome.contextMenus.create(
-        {
-          id: CONTEXT_MENU_ID,
-          title,
-          contexts: ["page", "selection", "link", "image", "frame"]
-        },
-        () => {
-          void chrome.runtime.lastError;
-          resolve();
-        }
-      );
-    });
-  });
-}
-
-async function updateContextMenuTitle(targetLanguage: string): Promise<void> {
-  const title = formatContextMenuTitle(targetLanguage);
-  await new Promise<void>((resolve) => {
-    chrome.contextMenus.update(CONTEXT_MENU_ID, { title }, () => {
-      if (chrome.runtime.lastError) {
-        void syncContextMenu().finally(resolve);
-      } else {
-        resolve();
-      }
-    });
-  });
 }
 
 async function sendTabMessageWithInjection(tabId: number, message: ContentMessage): Promise<void> {
@@ -282,20 +271,23 @@ function resolveSelectedModel(
   };
 }
 
-async function handleContextMenuClick(tab?: chrome.tabs.Tab): Promise<void> {
-  if (!tab?.id) return;
-  const tabId = tab.id;
+async function startTabTranslation(
+  tabId: number,
+  options: { mode: TriggerTranslationMode; openOptionsOnAuthMissing: boolean }
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const settings = await getSettings();
 
   if (!settings.auth?.accessToken) {
-    await chrome.runtime.openOptionsPage();
-    void progressNotifier.report({
-      tabId,
-      sessionId: `auth_missing_${Date.now()}`,
-      kind: "error",
-      message: "请先在插件设置中登录 GitHub 账号"
-    });
-    return;
+    if (options.openOptionsOnAuthMissing) {
+      await chrome.runtime.openOptionsPage();
+      void tabProgressTracker.report({
+        tabId,
+        sessionId: `auth_missing_${Date.now()}`,
+        status: "error",
+        message: t("errorLoginRequired")
+      });
+    }
+    return { ok: false, error: t("errorLoginRequired") };
   }
 
   let selectedModel = settings.selectedModel;
@@ -313,20 +305,24 @@ async function handleContextMenuClick(tab?: chrome.tabs.Tab): Promise<void> {
         selectedModel
       });
     } catch {
-      await chrome.runtime.openOptionsPage();
-      void progressNotifier.report({
+      if (options.openOptionsOnAuthMissing) {
+        await chrome.runtime.openOptionsPage();
+      }
+      void tabProgressTracker.report({
         tabId,
         sessionId: `model_missing_${Date.now()}`,
-        kind: "error",
-        message: "请先在插件设置中选择可用的大语言模型"
+        status: "error",
+        message: t("errorModelRequired")
       });
-      return;
+      return { ok: false, error: t("errorModelRequired") };
     }
   }
 
   if (!selectedModel) {
-    await chrome.runtime.openOptionsPage();
-    return;
+    if (options.openOptionsOnAuthMissing) {
+      await chrome.runtime.openOptionsPage();
+    }
+    return { ok: false, error: t("errorModelRequired") };
   }
 
   const targetLang = getTargetLanguage(settings.targetLanguage);
@@ -341,14 +337,45 @@ async function handleContextMenuClick(tab?: chrome.tabs.Tab): Promise<void> {
     await sendTabMessageWithInjection(tabId, {
       type: "TRIGGER_PAGE_TRANSLATION",
       targetLanguage: targetLang.code,
-      targetLanguageLabel: targetLang.menuLabel,
+      targetLanguageLabel: getTargetLanguageLabel(targetLang.code),
       modelId: selectedModel,
-      sessionId
+      sessionId,
+      mode: options.mode
     });
+    return { ok: true };
   } catch {
     settleBriefDeferred(tabId, sessionId, null);
     // Restricted browser pages (chrome://, edge://, chrome web store) cannot run content scripts
+    return { ok: false, error: t("errorUnsupportedPage") };
   }
+}
+
+async function handleContextMenuClick(tab?: chrome.tabs.Tab): Promise<void> {
+  if (!tab?.id) return;
+  const tabId = tab.id;
+  const tabState = await tabProgressTracker.getTabState(tabId);
+  const mode = resolveContextMenuMode(tabState);
+
+  if (mode === "view-original") {
+    abortTabSessions(tabId);
+    await chrome.tabs
+      .sendMessage(tabId, { type: "RESTORE_PAGE_ORIGINAL" } as ContentMessage)
+      .catch(() => {});
+    return;
+  }
+
+  if (mode === "cancel") {
+    abortTabSessions(tabId);
+    await chrome.tabs
+      .sendMessage(tabId, { type: "CANCEL_PAGE_TRANSLATION" } as ContentMessage)
+      .catch(() => {});
+    return;
+  }
+
+  await startTabTranslation(tabId, {
+    mode: "toggle",
+    openOptionsOnAuthMissing: true
+  });
 }
 
 async function startGitHubLoginFlow(): Promise<{
@@ -424,6 +451,30 @@ async function startGitHubLoginFlow(): Promise<{
   };
 }
 
+function rememberBriefInMemory(urlKey: string, brief: TranslationBrief, now = Date.now()): void {
+  briefUrlCache.delete(urlKey);
+  briefUrlCache.set(urlKey, { brief, lastUsedAt: now });
+  while (briefUrlCache.size > BRIEF_URL_CACHE_MAX_ENTRIES) {
+    const oldestKey = briefUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    briefUrlCache.delete(oldestKey);
+  }
+}
+
+function getBriefFromMemory(urlKey: string, maxSizeMb: number): TranslationBrief | null {
+  const cached = briefUrlCache.get(urlKey);
+  if (!cached) return null;
+  const now = Date.now();
+  // Refresh in-memory LRU position and periodically refresh persistent LRU recency
+  briefUrlCache.delete(urlKey);
+  briefUrlCache.set(urlKey, cached);
+  if (maxSizeMb > 0 && now - cached.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+    cached.lastUsedAt = now;
+    void getPersistentCache().getBrief(urlKey, maxSizeMb).catch(() => {});
+  }
+  return cached.brief;
+}
+
 async function handlePreparePageContext(
   tabId: number | undefined,
   sessionId: string,
@@ -433,7 +484,7 @@ async function handlePreparePageContext(
 ): Promise<TranslationBrief> {
   const settings = await getSettings();
   if (!settings.auth?.accessToken) {
-    throw new Error("请先在插件设置中登录 GitHub 账号");
+    throw new Error(t("errorLoginRequired"));
   }
 
   rememberSessionPageMeta(sessionId, {
@@ -444,10 +495,10 @@ async function handlePreparePageContext(
 
   const routeSig = extractRouteSignature(digest.url);
   const urlKey = `${routeSig.normalizedKey}::${targetLanguage}`;
-  const cached = briefUrlCache.get(urlKey);
-  if (cached && Date.now() - cached.createdAt < BRIEF_CACHE_TTL_MS) {
-    settleBriefDeferred(tabId, sessionId, cached.brief);
-    return cached.brief;
+  const cachedBrief = getBriefFromMemory(urlKey, settings.cacheMaxSizeMb);
+  if (cachedBrief) {
+    settleBriefDeferred(tabId, sessionId, cachedBrief);
+    return cachedBrief;
   }
 
   const persistent = getPersistentCache();
@@ -456,7 +507,7 @@ async function handlePreparePageContext(
       ? await persistent.getBrief(urlKey, settings.cacheMaxSizeMb)
       : await getCachedBriefFromSession(urlKey);
   if (persistedBrief) {
-    briefUrlCache.set(urlKey, { brief: persistedBrief, createdAt: Date.now() });
+    rememberBriefInMemory(urlKey, persistedBrief);
     settleBriefDeferred(tabId, sessionId, persistedBrief);
     return persistedBrief;
   }
@@ -498,12 +549,16 @@ async function handlePreparePageContext(
       },
       onProgress: (event) => {
         if (typeof tabId === "number") {
-          void progressNotifier.report({
+          const targetLang = getTargetLanguage(targetLanguage);
+          void tabProgressTracker.report({
             tabId,
             sessionId,
-            kind: "progress",
+            status: "progress",
             message: event.message,
-            progress: contextStageToProgress(event.stage)
+            progress: contextStageToProgress(event.stage),
+            targetLanguage: targetLang.code,
+            targetLanguageLabel: getTargetLanguageLabel(targetLang.code),
+            pageState: "translating"
           });
           void chrome.tabs
             .sendMessage(tabId, {
@@ -517,11 +572,7 @@ async function handlePreparePageContext(
         }
       }
     });
-    briefUrlCache.set(urlKey, { brief, createdAt: Date.now() });
-    if (briefUrlCache.size > 50) {
-      const oldestKey = briefUrlCache.keys().next().value;
-      if (oldestKey) briefUrlCache.delete(oldestKey);
-    }
+    rememberBriefInMemory(urlKey, brief);
     if (settings.cacheMaxSizeMb > 0) {
       void persistent.putBrief(urlKey, brief, settings.cacheMaxSizeMb);
       if (originGlossaryKey && brief.glossary.length > 0) {
@@ -561,17 +612,17 @@ async function handleGetTabContext(
   if (tabUrl) {
     const routeSig = extractRouteSignature(tabUrl);
     const urlKey = `${routeSig.normalizedKey}::${targetLanguage}`;
-    const cached = briefUrlCache.get(urlKey);
-    if (cached && Date.now() - cached.createdAt < BRIEF_CACHE_TTL_MS) {
-      return cached.brief;
-    }
     const settings = await getSettings();
+    const cachedBrief = getBriefFromMemory(urlKey, settings.cacheMaxSizeMb);
+    if (cachedBrief) {
+      return cachedBrief;
+    }
     const persisted =
       settings.cacheMaxSizeMb > 0
         ? await getPersistentCache().getBrief(urlKey, settings.cacheMaxSizeMb)
         : await getCachedBriefFromSession(urlKey);
     if (persisted) {
-      briefUrlCache.set(urlKey, { brief: persisted, createdAt: Date.now() });
+      rememberBriefInMemory(urlKey, persisted);
       return persisted;
     }
   }
@@ -605,6 +656,21 @@ async function handleMessage(
 
     case "GET_DEVICE_FLOW_STATE": {
       const state = await getDeviceFlowState();
+      if (state.status === "pending") {
+        if (typeof state.expiresAt === "number" && Date.now() >= state.expiresAt) {
+          const expired = {
+            status: "error" as const,
+            error: t("errorDeviceCodeExpired")
+          };
+          await setDeviceFlowState(expired);
+          return { ok: true, data: expired };
+        }
+        if (!activeLoginAbort) {
+          const reset = { status: "idle" as const };
+          await setDeviceFlowState(reset);
+          return { ok: true, data: reset };
+        }
+      }
       return { ok: true, data: state };
     }
 
@@ -627,7 +693,7 @@ async function handleMessage(
       const next = await withSwKeepalive(async () => {
         const settings = await getSettings();
         if (!settings.auth?.accessToken) {
-          throw new Error("请先登录 GitHub 账号");
+          throw new Error(t("errorSignInFirst"));
         }
         const { models, session } = await fetchAvailableModels(settings.auth);
         const selectedModel = pickDefaultModel(models, settings.selectedModel);
@@ -652,16 +718,7 @@ async function handleMessage(
     case "SET_TARGET_LANGUAGE": {
       const lang = getTargetLanguage(request.languageCode);
       const next = await saveSettings({ targetLanguage: lang.code });
-      await updateContextMenuTitle(lang.code);
-      return { ok: true, data: next };
-    }
-
-    case "SET_ENABLE_NOTIFICATIONS": {
-      const enabled = Boolean(request.enabled);
-      const next = await saveSettings({ enableNotifications: enabled });
-      if (!enabled) {
-        await progressNotifier.clearAll();
-      }
+      await contextMenuController.syncForActiveTab();
       return { ok: true, data: next };
     }
 
@@ -861,7 +918,7 @@ async function handleMessage(
       const translations = await withSwKeepalive(async () => {
         const settings = await getSettings();
         if (!settings.auth?.accessToken) {
-          throw new Error("请先在插件设置中登录 GitHub 账号");
+          throw new Error(t("errorLoginRequired"));
         }
         const model = resolveSelectedModel(
           settings.selectedModel,
@@ -917,42 +974,82 @@ async function handleMessage(
       return { ok: true };
     }
 
-    case "REPORT_PROGRESS_NOTIFICATION": {
-      await progressNotifier.report({
+    case "REPORT_TAB_PROGRESS": {
+      await tabProgressTracker.report({
         tabId: sender.tab?.id,
         sessionId: request.sessionId,
-        kind: request.kind,
-        title: request.title,
+        status: request.status,
         message: request.message,
         progress: request.progress,
-        autoClearMs: request.autoClearMs
+        targetLanguage: request.targetLanguage,
+        targetLanguageLabel: request.targetLanguageLabel,
+        pageState: request.pageState
       });
       return { ok: true };
     }
 
-    case "CLEAR_PROGRESS_NOTIFICATION": {
-      await progressNotifier.clearTab(sender.tab?.id, request.sessionId);
+    case "CLEAR_TAB_PROGRESS": {
+      await tabProgressTracker.clearTab(sender.tab?.id, request.sessionId);
+      return { ok: true };
+    }
+
+    case "GET_TAB_PROGRESS": {
+      const state = await tabProgressTracker.getTabState(request.tabId);
+      return { ok: true, data: state };
+    }
+
+    case "TRIGGER_TAB_TRANSLATION": {
+      const result = await startTabTranslation(request.tabId, {
+        mode: request.mode ?? "start",
+        openOptionsOnAuthMissing: false
+      });
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
+    }
+
+    case "CANCEL_TAB_TRANSLATION": {
+      abortTabSessions(request.tabId);
+      await chrome.tabs
+        .sendMessage(request.tabId, { type: "CANCEL_PAGE_TRANSLATION" } as ContentMessage)
+        .catch(() => {});
+      return { ok: true };
+    }
+
+    case "RESTORE_TAB_ORIGINAL": {
+      abortTabSessions(request.tabId);
+      await chrome.tabs
+        .sendMessage(request.tabId, { type: "RESTORE_PAGE_ORIGINAL" } as ContentMessage)
+        .catch(() => {});
       return { ok: true };
     }
   }
 }
 
-chrome.notifications?.onClosed.addListener((notificationId, byUser) => {
-  progressNotifier.handleClosed(notificationId, byUser);
-});
-
-chrome.runtime.onInstalled.addListener(() => {
-  void syncContextMenu();
+chrome.runtime.onInstalled.addListener((details) => {
+  void (async () => {
+    if (details?.reason === "install") {
+      await ensureInitialSettings();
+    }
+    await contextMenuController.initialize();
+  })();
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void syncContextMenu();
+  void contextMenuController.initialize();
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === CONTEXT_MENU_ID) {
     void handleContextMenuClick(tab);
   }
+});
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  void contextMenuController.syncForActivatedTab(activeInfo.tabId);
+});
+
+chrome.windows?.onFocusChanged?.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE || windowId < 0) return;
+  void contextMenuController.syncForActiveTab(windowId);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

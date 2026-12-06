@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { getTargetLanguage } from "../shared/languages.js";
 import type {
   ContextProgressStage,
@@ -54,6 +55,11 @@ const CONTEXT_TOOLS: ChatToolDefinition[] = [
           query: {
             type: "string",
             description: "Focused search query, e.g. 'Hollow Knight Silksong Hornet 中文 译名'."
+          },
+          term: {
+            type: "string",
+            description:
+              "Exact proper noun or term as it appears on the webpage (e.g. 'Hornet'), used to locate it in the source text."
           }
         },
         required: ["query"]
@@ -235,16 +241,80 @@ export interface AnalyzeContextOptions {
   onUsage?: (usage: LlmTokenUsage | undefined) => void;
 }
 
-function formatSearchTermsLabel(terms: string[]): string {
-  const unique = Array.from(
-    new Set(
-      terms
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .map((t) => (t.length > 26 ? `${t.slice(0, 25)}…` : t))
-    )
-  ).slice(0, 3);
-  return unique.join(" · ");
+export interface SearchHighlightCallInput {
+  toolName: string;
+  query: string;
+  term?: string;
+}
+
+const SEARCH_HINT_SUFFIX_RE =
+  /(?:\s+(?:中文|简体中文|繁體中文|繁体中文|译名|譯名|翻译|翻譯|官方|官译|官譯|wiki|meaning|translation|official|english|japanese|korean|日本語|한국어|français|deutsch|español))+$/gi;
+
+/**
+ * Extracts exact webpage proper nouns from search tool calls so the content overlay
+ * can highlight occurrences directly on the page rather than matching composite queries.
+ */
+export function extractSearchHighlightTerms(
+  calls: SearchHighlightCallInput[],
+  candidateTerms: string[] = []
+): string[] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string) => {
+    const cleaned = raw.trim().replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, "").trim();
+    if (cleaned.length < 2 || cleaned.length > 64) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    unique.push(cleaned);
+  };
+
+  const sortedCandidates = [...candidateTerms]
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  for (const call of calls) {
+    if (call.term && call.term.trim()) {
+      add(call.term);
+      continue;
+    }
+
+    const query = call.query.trim();
+    if (!query) continue;
+
+    if (call.toolName === "lookup_official_term" || call.toolName === "official") {
+      add(query);
+      continue;
+    }
+
+    // For composite web_search queries (e.g. "Elden Ring Malenia 中文 译名"), prefer
+    // matching exact page candidate terms that appear inside the query.
+    const lowerQuery = query.toLowerCase();
+    let matchedAnyCandidate = false;
+    for (const candidate of sortedCandidates) {
+      const lowerCand = candidate.toLowerCase();
+      const idx = lowerQuery.indexOf(lowerCand);
+      if (idx === -1) continue;
+      const before = idx > 0 ? query[idx - 1]! : "";
+      const after = idx + candidate.length < query.length ? query[idx + candidate.length]! : "";
+      const startsAscii = /^[A-Za-z0-9]/.test(candidate);
+      const endsAscii = /[A-Za-z0-9]$/.test(candidate);
+      if (startsAscii && /[A-Za-z0-9]/.test(before)) continue;
+      if (endsAscii && /[A-Za-z0-9]/.test(after)) continue;
+      add(candidate);
+      matchedAnyCandidate = true;
+    }
+
+    if (!matchedAnyCandidate) {
+      const stripped = query.replace(SEARCH_HINT_SUFFIX_RE, "").trim();
+      if (stripped && stripped.length <= 48) {
+        add(stripped);
+      }
+    }
+  }
+
+  return unique;
 }
 
 function emitProgress(opts: AnalyzeContextOptions, event: ContextProgressEvent): void {
@@ -274,7 +344,7 @@ async function runFallbackContextAnalysis(
         content: [
           `You analyze a webpage before translating it into ${target.englishName} (${target.nativeName}).`,
           "Return ONLY valid JSON with:",
-          '{"domain":"...","summary":"...","tone":"...","styleRules":[...],"glossary":[{"source":"...","target":"...","note":"..."}],"searchQueries":[{"kind":"official"|"web","query":"..."}]}',
+          '{"domain":"...","summary":"...","tone":"...","styleRules":[...],"glossary":[{"source":"...","target":"...","note":"..."}],"searchQueries":[{"kind":"official"|"web","query":"...","term":"exact term on page"}]}',
           `Include up to 4 searchQueries ONLY if the page contains game/fiction/domain proper nouns whose official ${target.nativeName} translation should be verified online; otherwise leave searchQueries as [].`
         ].join("\n")
       },
@@ -287,7 +357,7 @@ async function runFallbackContextAnalysis(
   const rawQueries = Array.isArray(draft?.searchQueries) ? draft.searchQueries : [];
   const queries = rawQueries
     .filter(
-      (q): q is { kind?: string; query: string } =>
+      (q): q is { kind?: string; query: string; term?: string } =>
         Boolean(q && typeof q === "object" && typeof (q as { query?: unknown }).query === "string")
     )
     .slice(0, 4);
@@ -296,11 +366,17 @@ async function runFallbackContextAnalysis(
     return normalizeBrief(draft, opts.digest, searchedTerms);
   }
 
-  const queryTerms = queries.map((q) => q.query.trim()).filter(Boolean);
-  const termsLabel = formatSearchTermsLabel(queryTerms);
+  const queryTerms = extractSearchHighlightTerms(
+    queries.map((q) => ({
+      toolName: q.kind === "official" ? "official" : "web_search",
+      query: q.query,
+      term: typeof q.term === "string" ? q.term : undefined
+    })),
+    opts.digest.candidateTerms
+  );
   emitProgress(opts, {
     stage: "searching",
-    message: termsLabel ? `联网核实译名：${termsLabel}` : "联网核实专有名词与背景知识…",
+    message: t("progressCheckingTerms"),
     terms: queryTerms
   });
 
@@ -331,7 +407,7 @@ async function runFallbackContextAnalysis(
 
   emitProgress(opts, {
     stage: "refining",
-    message: "正在整理术语表与翻译语境…"
+    message: t("progressRefiningStyle")
   });
 
   const refineRes = await chatComplete({
@@ -368,7 +444,7 @@ export async function analyzePageContext(opts: AnalyzeContextOptions): Promise<T
 
   emitProgress(opts, {
     stage: "analyzing",
-    message: "通读页面上下文与专有名词…"
+    message: t("progressAnalyzingPage")
   });
 
   if (opts.model.supportsTools === false) {
@@ -437,20 +513,25 @@ export async function analyzePageContext(opts: AnalyzeContextOptions): Promise<T
       } catch {
         args = {};
       }
+      const rawTerm = typeof args.term === "string" ? args.term.trim() : "";
       const rawQuery =
         typeof args.query === "string"
           ? args.query
-          : typeof args.term === "string"
-            ? args.term
-            : "";
-      return { tc, args, query: rawQuery.trim() };
+          : rawTerm;
+      return { tc, args, query: rawQuery.trim(), term: rawTerm || undefined };
     });
 
-    const roundTerms = parsedCalls.map((c) => c.query).filter(Boolean);
-    const termsLabel = formatSearchTermsLabel(roundTerms);
+    const roundTerms = extractSearchHighlightTerms(
+      parsedCalls.map((c) => ({
+        toolName: c.tc.name,
+        query: c.query,
+        term: c.term
+      })),
+      opts.digest.candidateTerms
+    );
     emitProgress(opts, {
       stage: "searching",
-      message: termsLabel ? `联网核实译名：${termsLabel}` : "联网核实专有名词与背景知识…",
+      message: t("progressCheckingTerms"),
       terms: roundTerms
     });
 
@@ -523,7 +604,7 @@ export async function analyzePageContext(opts: AnalyzeContextOptions): Promise<T
 
     emitProgress(opts, {
       stage: "refining",
-      message: "正在整理术语表与翻译语境…"
+      message: t("progressRefiningStyle")
     });
   }
 

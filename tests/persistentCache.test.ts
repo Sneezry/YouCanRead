@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BRIEF_TTL_MS,
   compressJsonPayload,
   computeContentFingerprint128,
-  CONTENT_INDEX_TTL_MS,
   decodeIdentityEntries,
   decompressJsonPayload,
   DEFAULT_CACHE_MAX_SIZE_MB,
@@ -13,7 +11,6 @@ import {
   MemoryCacheDriver,
   normalizeCacheMaxSizeMb,
   PersistentTranslationCache,
-  ROUTE_BUNDLE_TTL_MS,
   SLIDING_REFRESH_MIN_INTERVAL_MS
 } from "../src/shared/persistentCache.js";
 import type { SerializedIdentityCacheEntry, TranslationBrief } from "../src/shared/types.js";
@@ -283,77 +280,161 @@ describe("persistentCache L1/L2/L3 indexing & polysemy guards", () => {
   });
 });
 
-describe("persistentCache TTL expiry, sliding refresh & LRU quota enforcement", () => {
-  test("expires stale bundles and slides TTL forward on active revisits after 6 hours", async () => {
+describe("persistentCache capacity-only retention & LRU quota enforcement", () => {
+  test("never proactively expires or cleans records across all tiers while capacity is sufficient", async () => {
     let now = 1_700_000_000_000;
     const driver = new MemoryCacheDriver();
     const cache = new PersistentTranslationCache({ driver, now: () => now });
 
-    const activeRoute = "https://example.com/active::zh-CN::gpt-5";
-    const coldRoute = "https://example.com/cold::zh-CN::gpt-5";
-    const briefScope = "https://example.com/active::zh-CN";
+    const routeScope = "https://example.com/old-article::zh-CN::gpt-5";
+    const uiScope = "https://example.com::zh-CN::gpt-5";
+    const briefScope = "https://example.com/old-article::zh-CN";
+    const glossaryScope = "https://example.com::zh-CN";
+    const longEntry = makeEntry(1);
 
-    await cache.mergeRouteEntries(activeRoute, [makeEntry(1)], 50);
-    await cache.mergeRouteEntries(coldRoute, [makeEntry(2)], 50);
-    await cache.putBrief(
-      briefScope,
-      { domain: "Tech", summary: "Summary", tone: "Neutral", styleRules: [], glossary: [] },
+    await cache.mergeRouteEntries(routeScope, [longEntry], 50);
+    await cache.mergeOriginUiEntries(
+      uiScope,
+      [makeEntry(2, { source: "Pull requests", translated: "拉取请求", role: "ui" })],
+      50
+    );
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      entries: [longEntry]
+    });
+    const brief: TranslationBrief = {
+      domain: "Tech",
+      summary: "Summary",
+      tone: "Neutral",
+      styleRules: [],
+      glossary: []
+    };
+    await cache.putBrief(briefScope, brief, 50);
+    await cache.mergeOriginGlossary(
+      glossaryScope,
+      [{ source: "Rollup", target: "汇总" }],
       50
     );
 
-    // Advance 10 days (past SLIDING_REFRESH_MIN_INTERVAL_MS, within 14d route TTL, past 7d brief TTL)
-    now += 10 * 24 * 60 * 60 * 1000;
-    expect(await cache.getBrief(briefScope, 50)).toBeNull();
-    expect(await cache.getRouteEntries(activeRoute, 50)).toHaveLength(1);
-    await Promise.resolve(); // allow fire-and-forget sliding touch
+    // Advance 400 days and perform another write + enforceLimit within cap
+    now += 400 * 24 * 60 * 60 * 1000;
+    await cache.mergeRouteEntries("https://example.com/new-article::zh-CN::gpt-5", [makeEntry(9)], 50);
+    const statsAfter = await cache.enforceLimit(50);
 
-    // Advance another 6 days (total 16 days from write: coldRoute expired, activeRoute still alive!)
-    now += 6 * 24 * 60 * 60 * 1000;
-    expect(await cache.getRouteEntries(coldRoute, 50)).toEqual([]);
-    expect(await cache.getRouteEntries(activeRoute, 50)).toHaveLength(1);
+    // Capacity is ample -> zero proactive cleanup ran
+    expect(statsAfter.lastCleanupAt).toBe(0);
+    expect(statsAfter.routeBundleCount).toBe(2);
+    expect(statsAfter.originUiBundleCount).toBe(1);
+    expect(statsAfter.contentEntryCount).toBe(1);
+    expect(statsAfter.briefCount).toBe(1);
+    expect(statsAfter.glossaryCount).toBe(1);
 
-    // Advance past 14 days from last active revisit -> activeRoute expires too
-    now += ROUTE_BUNDLE_TTL_MS + 1000;
-    expect(await cache.getRouteEntries(activeRoute, 50)).toEqual([]);
+    // Every aged record remains readable and merges preserve old entries
+    expect(await cache.getRouteEntries(routeScope, 50)).toHaveLength(1);
+    expect(await cache.getOriginUiEntries(uiScope, 50)).toHaveLength(1);
+    expect(await cache.getBrief(briefScope, 50)).toEqual(brief);
+    expect(await cache.getOriginGlossary(glossaryScope, 50)).toEqual([
+      { source: "Rollup", target: "汇总" }
+    ]);
+    const contentHits = await cache.lookupContentEntries({
+      origin: "https://example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      items: [
+        {
+          id: "q1",
+          source: longEntry.source,
+          role: "paragraph",
+          hasSlots: false,
+          slotCount: 1
+        }
+      ]
+    });
+    expect(contentHits.q1).toBe(longEntry.translated);
+
+    // Merging new entries into an aged route preserves previous entries
+    await cache.mergeRouteEntries(routeScope, [makeEntry(3)], 50);
+    expect(await cache.getRouteEntries(routeScope, 50)).toHaveLength(2);
   });
 
-  test("dual-watermark LRU evicts oldest entries first and preserves recently touched entries", async () => {
+  test("preserves legacy records whose stored expiresAt is in the past when under cap", async () => {
     let now = 1_700_000_000_000;
     const driver = new MemoryCacheDriver();
-    // Small deterministic cap (6 KB) with compression disabled so byte accounting is predictable
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true
+    });
+
+    const routeScope = "https://legacy.test/post::zh-CN::gpt-5";
+    await cache.mergeRouteEntries(routeScope, [makeEntry(1)], 50);
+
+    // Simulate an older extension version having stored a finite past expiresAt
+    const key = `r::v1::${routeScope}`;
+    const existing = await driver.getBundle(key);
+    expect(existing).not.toBeNull();
+    await driver.putBundle({ ...existing!, expiresAt: now - 10_000 });
+
+    now += 30 * 24 * 60 * 60 * 1000;
+    const restored = await cache.getRouteEntries(routeScope, 50);
+    expect(restored).toHaveLength(1);
+    expect(restored[0]?.translated).toBe(makeEntry(1).translated);
+  });
+
+  test("does not evict while usage stays at or below maxBytes, and evicts LRU only when cap is exceeded", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+
+    // Measure exact size of 3 bundles first so we can place the cap just above 3 bundles (>92% full)
+    const probe = new PersistentTranslationCache({
+      driver: new MemoryCacheDriver(),
+      now: () => now,
+      disableCompression: true
+    });
+    for (let i = 0; i < 3; i++) {
+      await probe.mergeRouteEntries(`https://cap.test/p/${i}::zh-CN::gpt-5`, [makeEntry(i)], 50);
+    }
+    const threeBundleBytes = (await probe.getStats(50)).totalBytes;
+
+    // Cap is only 32 bytes above 3 bundles (~98% full) -> still sufficient, must NOT evict!
     const cache = new PersistentTranslationCache({
       driver,
       now: () => now,
       disableCompression: true,
-      maxBytesOverride: 6 * 1024
+      maxBytesOverride: threeBundleBytes + 32
     });
-
-    // Write 10 route bundles across advancing timestamps (~1 KB each)
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 3; i++) {
       now += SLIDING_REFRESH_MIN_INTERVAL_MS + 1000;
-      const entries = [makeEntry(i * 2), makeEntry(i * 2 + 1)];
-      await cache.mergeRouteEntries(`https://site.test/p/${i}::zh-CN::gpt-5`, entries, 50);
-
-      // Keep route 0 hot by touching it halfway through!
-      if (i === 5) {
-        now += 1000;
-        const hot = await cache.getRouteEntries("https://site.test/p/0::zh-CN::gpt-5", 50);
-        expect(hot).toHaveLength(2);
-        await Promise.resolve();
-      }
+      await cache.mergeRouteEntries(`https://cap.test/p/${i}::zh-CN::gpt-5`, [makeEntry(i)], 50);
     }
 
-    const stats = await cache.getStats(50);
-    expect(stats.totalBytes).toBeLessThanOrEqual(6 * 1024);
+    const beforeOverflow = await cache.getStats(50);
+    expect(beforeOverflow.routeBundleCount).toBe(3);
+    expect(beforeOverflow.lastCleanupAt).toBe(0);
 
-    // Route 1 (oldest untouched) should be evicted, while route 9 (newest) must survive
-    expect(await cache.getRouteEntries("https://site.test/p/1::zh-CN::gpt-5", 50)).toEqual([]);
-    expect(await cache.getRouteEntries("https://site.test/p/9::zh-CN::gpt-5", 50)).toHaveLength(2);
-    // Route 0 was touched at i=5 so it survived ahead of older untouched routes 1..4
-    expect(await cache.getRouteEntries("https://site.test/p/0::zh-CN::gpt-5", 50)).toHaveLength(2);
+    // Touch route 0 so route 1 becomes the least-recently-used entry
+    now += SLIDING_REFRESH_MIN_INTERVAL_MS + 1000;
+    expect(await cache.getRouteEntries("https://cap.test/p/0::zh-CN::gpt-5", 50)).toHaveLength(1);
+    await Promise.resolve();
+
+    // 4th bundle pushes totalBytes strictly over maxBytes -> triggers LRU eviction
+    now += 1000;
+    await cache.mergeRouteEntries("https://cap.test/p/3::zh-CN::gpt-5", [makeEntry(3)], 50);
+
+    const afterOverflow = await cache.getStats(50);
+    expect(afterOverflow.totalBytes).toBeLessThanOrEqual(threeBundleBytes + 32);
+    expect(afterOverflow.lastCleanupAt).toBe(now);
+    // Route 1 (oldest untouched) evicted first; touched route 0 and newest route 3 survive
+    expect(await cache.getRouteEntries("https://cap.test/p/1::zh-CN::gpt-5", 50)).toEqual([]);
+    expect(await cache.getRouteEntries("https://cap.test/p/0::zh-CN::gpt-5", 50)).toHaveLength(1);
+    expect(await cache.getRouteEntries("https://cap.test/p/3::zh-CN::gpt-5", 50)).toHaveLength(1);
   });
 
-  test("lowering cache limit reclaims storage immediately, and 0 MB disables & wipes cache", async () => {
+  test("lowering cache limit below usage reclaims via LRU, keeping cap above usage leaves cache intact, and 0 MB clears", async () => {
     let now = 1_700_000_000_000;
     const driver = new MemoryCacheDriver();
     const cache = new PersistentTranslationCache({
@@ -382,11 +463,20 @@ describe("persistentCache TTL expiry, sliding refresh & LRU quota enforcement", 
     expect(before.routeBundleCount).toBe(5);
     expect(before.contentEntryCount).toBe(50);
 
-    // Lowering cap from 50 -> 10 reclaims storage immediately down to <= 80% of 10 KB
+    // Enforcing a cap still above current usage (even far later) must not delete anything
+    now += 90 * 24 * 60 * 60 * 1000;
+    const untouched = await cache.enforceLimit(100);
+    expect(untouched.totalBytes).toBe(before.totalBytes);
+    expect(untouched.routeBundleCount).toBe(5);
+    expect(untouched.contentEntryCount).toBe(50);
+    expect(untouched.lastCleanupAt).toBe(0);
+
+    // Lowering cap from 100 -> 10 reclaims storage immediately down to <= 10 KB via LRU
     const shrunk = await cache.enforceLimit(10);
     expect(shrunk.enabled).toBe(true);
     expect(shrunk.totalBytes).toBeLessThanOrEqual(10 * 1024);
     expect(shrunk.totalBytes).toBeLessThan(before.totalBytes);
+    expect(shrunk.lastCleanupAt).toBe(now);
     // Newest route r/4 survives while oldest route r/0 was evicted
     expect(await cache.getRouteEntries("https://shrink.test/r/4::zh-CN::gpt-5", 10)).toHaveLength(
       10
@@ -403,57 +493,5 @@ describe("persistentCache TTL expiry, sliding refresh & LRU quota enforcement", 
     await cache.mergeRouteEntries("https://shrink.test/new::zh-CN::gpt-5", [makeEntry(999)], 0);
     expect(await cache.getRouteEntries("https://shrink.test/new::zh-CN::gpt-5", 0)).toEqual([]);
     expect((await cache.getStats(0)).totalBytes).toBe(0);
-
-    // Also ensure expired L3 entries do not return after CONTENT_INDEX_TTL_MS
-    await cache.indexContentFromIdentityEntries({
-      origin: "https://ttl.test",
-      targetLanguage: "zh-CN",
-      modelId: "gpt-5",
-      maxSizeMb: 50,
-      entries: [makeEntry(777)]
-    });
-    now += CONTENT_INDEX_TTL_MS + 1;
-    const expiredHits = await cache.lookupContentEntries({
-      origin: "https://ttl.test",
-      targetLanguage: "zh-CN",
-      modelId: "gpt-5",
-      maxSizeMb: 50,
-      items: [
-        {
-          id: "q1",
-          source: makeEntry(777).source,
-          role: "paragraph",
-          hasSlots: false,
-          slotCount: 1
-        }
-      ]
-    });
-    expect(expiredHits).toEqual({});
-  });
-
-  test("keeps BRIEF_TTL_MS shorter than ROUTE_BUNDLE_TTL_MS and sweeps expired records before LRU", async () => {
-    expect(BRIEF_TTL_MS).toBeLessThan(ROUTE_BUNDLE_TTL_MS);
-
-    let now = 1_700_000_000_000;
-    const driver = new MemoryCacheDriver();
-    const cache = new PersistentTranslationCache({
-      driver,
-      now: () => now,
-      disableCompression: true,
-      maxBytesOverride: 4 * 1024
-    });
-
-    // Write 3 bundles that will soon expire
-    for (let i = 0; i < 3; i++) {
-      await cache.mergeRouteEntries(`https://exp.test/old/${i}::zh-CN::gpt-5`, [makeEntry(i)], 50);
-    }
-
-    // Advance past route TTL, then write a fresh bundle that pushes past watermark
-    now += ROUTE_BUNDLE_TTL_MS + 10_000;
-    await cache.mergeRouteEntries("https://exp.test/fresh::zh-CN::gpt-5", [makeEntry(99)], 50);
-
-    const stats = await cache.getStats(50);
-    expect(stats.routeBundleCount).toBe(1);
-    expect(await cache.getRouteEntries("https://exp.test/fresh::zh-CN::gpt-5", 50)).toHaveLength(1);
   });
 });

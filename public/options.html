@@ -1,237 +1,241 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>YouCanRead 设置</title>
+    <title data-i18n="optionsPageTitle">Settings · YouCanRead</title>
+    <link rel="icon" type="image/svg+xml" href="icons/logo.svg" />
+    <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
-    <main class="container">
-      <header class="header">
-        <img class="logo" src="icons/icon-48.png" alt="YouCanRead" width="36" height="36" />
-        <div>
-          <h1 class="title">YouCanRead</h1>
-          <p class="subtitle">右键任意网页选择「<span id="menu-preview">YouCanRead：翻译为简体中文</span>」即可翻译</p>
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="app-header-left">
+          <a class="app-brand" href="options.html">
+            <img class="app-logo" src="icons/logo.svg" alt="" width="24" height="24" />
+            <span>YouCanRead</span>
+          </a>
+          <nav class="app-nav" aria-label="Main navigation" data-i18n-aria-label="navMainAria">
+            <a class="app-nav-link" href="options.html" aria-current="page" data-i18n="navSettings">Settings</a>
+            <a class="app-nav-link" href="usage.html" data-i18n="navUsage">Usage</a>
+          </nav>
         </div>
-      </header>
+      </div>
+    </header>
 
-      <section class="settings-card" aria-label="插件设置">
-        <!-- 设置 1：登录 GitHub -->
-        <div class="setting-row">
-          <div class="setting-label">
-            <span class="setting-title">1. 登录 GitHub</span>
-            <span class="setting-desc">使用你的 GitHub 账号与 Copilot 订阅额度进行翻译</span>
-          </div>
-          <div class="setting-control">
-            <div id="auth-signed-out">
-              <button id="btn-github-login" class="btn btn-primary" type="button">
-                登录 GitHub
-              </button>
+    <main class="app-main">
+      <div class="page-title-row">
+        <h1 class="page-title" data-i18n="optionsHeading">Settings</h1>
+      </div>
+
+      <!-- Account -->
+      <section class="ui-section" aria-labelledby="section-account">
+        <div class="ui-section-header">
+          <h2 id="section-account" class="ui-section-title" data-i18n="optionsSectionAccount">Account</h2>
+        </div>
+        <div class="ui-card">
+          <div id="auth-stage" class="auth-stage" data-auth-state="loading">
+            <div id="auth-loading" class="setting-row" role="status" aria-live="polite">
+              <div class="setting-info">
+                <span class="setting-label">GitHub</span>
+              </div>
+              <div class="setting-control">
+                <span class="ui-skeleton auth-skeleton" aria-hidden="true"></span>
+                <span class="sr-only" data-i18n="optionsAuthChecking">Checking sign-in status</span>
+              </div>
             </div>
 
-            <div id="auth-device-flow" class="device-box" hidden>
-              <div class="device-code-row">
-                <span class="device-hint">一次性授权码：</span>
-                <code id="device-code" class="device-code">----</code>
+            <div id="auth-signed-out" class="setting-row" hidden>
+              <div class="setting-info">
+                <span class="setting-label">GitHub</span>
+                <span class="setting-hint" data-i18n="optionsAuthHint">Sign in to translate with Copilot</span>
               </div>
-              <div class="device-actions">
-                <button id="btn-open-verify" class="btn btn-primary" type="button">
-                  复制验证码并前往 GitHub 授权
-                </button>
-                <button id="btn-cancel-login" class="btn btn-secondary" type="button">
-                  取消
+              <div class="setting-control">
+                <button id="btn-github-login" class="ui-btn ui-btn--primary" type="button">
+                  <svg
+                    class="ui-btn-icon"
+                    viewBox="0 0 16 16"
+                    width="15"
+                    height="15"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+                    />
+                  </svg>
+                  <span id="btn-github-login-label" data-i18n="optionsSignInGitHub">Sign in with GitHub</span>
                 </button>
               </div>
-              <p id="device-status" class="status-text">等待在 GitHub 完成授权…</p>
             </div>
 
-            <div id="auth-signed-in" class="account-row" hidden>
-              <div class="account-info">
-                <img id="user-avatar" class="avatar" src="" alt="" width="32" height="32" />
-                <div class="account-meta">
-                  <span id="user-name" class="account-name"></span>
-                  <span id="user-provider" class="account-badge"></span>
+            <div id="auth-device-flow" class="device-flow" hidden>
+              <div class="device-flow-top">
+                <div class="device-code-group">
+                  <span class="setting-label" data-i18n="optionsDeviceCodeLabel">Device code</span>
+                  <code id="device-code" class="device-code"></code>
+                  <span id="device-expiry" class="device-expiry tabular" hidden></span>
+                </div>
+                <div class="control-group">
+                  <button id="btn-open-verify" class="ui-btn ui-btn--primary" type="button" data-i18n="optionsCopyAndAuthorize">
+                    Copy &amp; authorize
+                  </button>
+                  <button id="btn-cancel-login" class="ui-btn ui-btn--secondary" type="button" data-i18n="actionCancel">
+                    Cancel
+                  </button>
                 </div>
               </div>
-              <button id="btn-github-logout" class="btn btn-secondary" type="button">
-                退出登录
-              </button>
+              <p id="device-status" class="ui-status" role="status" aria-live="polite"></p>
             </div>
 
-            <p id="auth-error" class="error-text" hidden></p>
-          </div>
-        </div>
-
-        <hr class="divider" />
-
-        <!-- 设置 2：设置大语言模型 -->
-        <div class="setting-row">
-          <div class="setting-label">
-            <label class="setting-title" for="select-model">2. 设置大语言模型</label>
-            <span class="setting-desc">选择用于上下文理解与网页翻译的模型</span>
-          </div>
-          <div class="setting-control">
-            <div class="inline-field">
-              <select id="select-model" class="select" disabled>
-                <option value="">请先登录 GitHub</option>
-              </select>
-              <button
-                id="btn-refresh-models"
-                class="btn btn-secondary"
-                type="button"
-                disabled
-                title="重新获取账号可用模型列表"
-              >
-                刷新
-              </button>
-            </div>
-            <p id="model-status" class="status-text" hidden></p>
-          </div>
-        </div>
-
-        <hr class="divider" />
-
-        <!-- 设置 3：设置目标语言 -->
-        <div class="setting-row">
-          <div class="setting-label">
-            <label class="setting-title" for="select-language">3. 设置目标语言</label>
-            <span class="setting-desc">网页翻译的目标语言，同时更新右键菜单名称</span>
-          </div>
-          <div class="setting-control">
-            <select id="select-language" class="select"></select>
-            <p id="language-status" class="status-text" hidden></p>
-          </div>
-        </div>
-
-        <hr class="divider" />
-
-        <!-- 设置 4：翻译进度通知 -->
-        <div class="setting-row">
-          <div class="setting-label">
-            <label class="setting-title" for="toggle-notifications">4. 翻译进度通知</label>
-            <span class="setting-desc">使用 Chrome 原生系统通知（带进度条）显示翻译进度与状态提示，默认关闭</span>
-          </div>
-          <div class="setting-control">
-            <label class="toggle-row" for="toggle-notifications">
-              <input
-                id="toggle-notifications"
-                class="toggle-input"
-                type="checkbox"
-                role="switch"
-                aria-checked="false"
-              />
-              <span class="toggle-switch" aria-hidden="true"></span>
-              <span id="notifications-label" class="toggle-label">已关闭</span>
-            </label>
-            <p id="notifications-status" class="status-text" hidden></p>
-          </div>
-        </div>
-
-        <hr class="divider" />
-
-        <!-- 设置 5：持久化翻译缓存 -->
-        <div class="setting-row">
-          <div class="setting-label">
-            <label class="setting-title" for="select-cache-limit">5. 持久化翻译缓存</label>
-            <span class="setting-desc">
-              使用本地 IndexedDB（deflate 压缩）持久保存译文与页面上下文，跨会话秒开复用；自动按 TTL 过期（7–30 天）与 LRU 上限清理，上限控制为 200 MB 以兼顾读写性能
-            </span>
-          </div>
-          <div class="setting-control">
-            <div class="inline-field">
-              <select id="select-cache-limit" class="select"></select>
-              <button
-                id="btn-clear-cache"
-                class="btn btn-secondary"
-                type="button"
-                title="清空本地所有持久化翻译缓存"
-              >
-                清空缓存
-              </button>
-            </div>
-            <div id="cache-usage-box" class="cache-usage-box">
-              <div class="cache-usage-top">
-                <span id="cache-usage-summary" class="cache-usage-summary">正在读取缓存统计…</span>
-                <span id="cache-usage-ratio" class="cache-usage-ratio"></span>
+            <div id="auth-signed-in" class="setting-row" hidden>
+              <div class="account-info">
+                <img
+                  id="user-avatar"
+                  class="avatar"
+                  alt=""
+                  width="34"
+                  height="34"
+                  referrerpolicy="no-referrer"
+                  hidden
+                />
+                <span
+                  id="user-avatar-fallback"
+                  class="avatar avatar-fallback"
+                  aria-hidden="true"
+                  hidden
+                ></span>
+                <div class="account-meta">
+                  <span id="user-name" class="account-name"></span>
+                  <span id="user-provider" class="ui-tag"></span>
+                </div>
               </div>
-              <div class="cache-bar" role="progressbar" aria-label="持久化缓存占用比例">
-                <div id="cache-bar-fill" class="cache-bar-fill" style="width: 0%"></div>
+              <div class="setting-control">
+                <button id="btn-github-logout" class="ui-btn ui-btn--secondary" type="button" data-i18n="actionSignOut">
+                  Sign out
+                </button>
               </div>
-              <div id="cache-usage-detail" class="cache-usage-detail"></div>
             </div>
-            <p id="cache-status" class="status-text" hidden></p>
+
+            <p id="auth-error" class="ui-error auth-error" role="alert" hidden></p>
           </div>
         </div>
       </section>
 
-      <section class="settings-card usage-card" aria-label="Token 消耗统计">
-        <div class="usage-header">
-          <div class="setting-label">
-            <h2 class="setting-title usage-heading">Token 消耗统计</h2>
-            <span class="setting-desc">按模型汇总 Copilot / GitHub Models 返回的实际 Token 用量与 KV 缓存命中</span>
-          </div>
-          <a
-            id="link-usage-detail"
-            class="btn btn-secondary btn-sm link-btn"
-            href="usage.html"
-            target="_blank"
-            rel="noopener"
-          >
-            查看各网页详情 →
-          </a>
+      <!-- Translation -->
+      <section class="ui-section" aria-labelledby="section-translation">
+        <div class="ui-section-header">
+          <h2 id="section-translation" class="ui-section-title" data-i18n="optionsSectionTranslation">Translation</h2>
         </div>
+        <div class="ui-card setting-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-label" for="select-model" data-i18n="optionsModelLabel">Model</label>
+              <p id="model-status" class="ui-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="setting-control">
+              <div class="control-group">
+                <select id="select-model" class="ui-select setting-select--with-action" disabled>
+                  <option value="" data-i18n="optionsModelSignInFirst">Sign in first</option>
+                </select>
+                <button
+                  id="btn-refresh-models"
+                  class="ui-btn ui-btn--secondary ui-btn--icon"
+                  type="button"
+                  disabled
+                  aria-label="Refresh models"
+                  title="Refresh models"
+                  data-i18n-aria-label="optionsRefreshModelsAria"
+                  data-i18n-title="optionsRefreshModelsAria"
+                >
+                  <svg
+                    class="ui-btn-icon"
+                    viewBox="0 0 16 16"
+                    width="15"
+                    height="15"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6" />
+                    <path d="M13.5 2.5v2.75h-2.75" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
 
-        <div class="usage-kpi-grid" id="usage-kpi-grid">
-          <div class="kpi-tile">
-            <span class="kpi-label">总 Token</span>
-            <strong class="kpi-value" id="usage-total-tokens">0</strong>
-            <span class="kpi-sub" id="usage-total-requests">0 次请求</span>
-          </div>
-          <div class="kpi-tile">
-            <span class="kpi-label">输入 Token</span>
-            <strong class="kpi-value" id="usage-input-tokens">0</strong>
-            <span class="kpi-sub" id="usage-cache-rate">缓存命中 0%</span>
-          </div>
-          <div class="kpi-tile">
-            <span class="kpi-label">输出 Token</span>
-            <strong class="kpi-value" id="usage-output-tokens">0</strong>
-            <span class="kpi-sub" id="usage-reasoning-sub">正文与摘要输出</span>
-          </div>
-          <div class="kpi-tile">
-            <span class="kpi-label">已统计网页</span>
-            <strong class="kpi-value" id="usage-page-count">0</strong>
-            <span class="kpi-sub" id="usage-model-count">0 个模型</span>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-label" for="select-language" data-i18n="optionsTargetLanguageLabel">Target language</label>
+              <span class="setting-hint">
+                <span data-i18n="optionsContextMenuPrefix">Context menu: </span><span id="menu-preview">YouCanRead: Translate to English</span>
+              </span>
+              <p id="language-status" class="ui-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="setting-control">
+              <select id="select-language" class="ui-select setting-select"></select>
+            </div>
           </div>
         </div>
+      </section>
 
-        <div id="usage-empty" class="usage-empty">
-          暂无 Token 消耗记录。在任意网页右键翻译后，将自动按模型与网页记录真实 Token 消耗。
+      <!-- Data -->
+      <section class="ui-section" aria-labelledby="section-data">
+        <div class="ui-section-header">
+          <h2 id="section-data" class="ui-section-title" data-i18n="optionsSectionData">Data</h2>
         </div>
+        <div class="ui-card setting-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-label" for="select-cache-limit" data-i18n="optionsCacheLabel">Translation cache</label>
+              <span id="cache-usage-summary" class="setting-hint tabular" data-i18n="optionsCacheLoading">Loading…</span>
+              <p id="cache-status" class="ui-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="setting-control">
+              <div class="control-group">
+                <select id="select-cache-limit" class="ui-select setting-select--compact"></select>
+                <button id="btn-clear-cache" class="ui-btn ui-btn--secondary" type="button" data-i18n="actionClear">
+                  Clear
+                </button>
+              </div>
+            </div>
+          </div>
 
-        <div id="usage-model-table-wrap" class="usage-table-wrap" hidden>
-          <table class="usage-table" aria-label="按模型统计 Token 消耗">
-            <thead>
-              <tr>
-                <th>模型</th>
-                <th class="num">输入 (缓存命中)</th>
-                <th class="num">输出</th>
-                <th class="num">总计</th>
-                <th class="num">请求</th>
-              </tr>
-            </thead>
-            <tbody id="usage-model-tbody"></tbody>
-          </table>
-        </div>
-
-        <div class="usage-footer">
-          <span id="usage-updated" class="status-text">尚未产生统计记录</span>
-          <button id="btn-clear-usage" class="btn btn-ghost-danger btn-sm" type="button" hidden>
-            清空统计
-          </button>
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label" data-i18n="optionsUsageLabel">Token usage</span>
+              <span id="usage-summary" class="setting-hint tabular" data-i18n="optionsUsageEmpty">No records yet</span>
+            </div>
+            <div class="setting-control">
+              <a id="link-usage-detail" class="ui-btn ui-btn--secondary" href="usage.html" data-i18n="optionsViewUsageDetail">
+                View details
+              </a>
+            </div>
+          </div>
         </div>
       </section>
     </main>
+
+    <dialog
+      id="confirm-dialog"
+      class="ui-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-desc"
+    >
+      <h2 id="confirm-dialog-title" class="ui-dialog-title" data-dialog-title></h2>
+      <p id="confirm-dialog-desc" class="ui-dialog-desc" data-dialog-desc></p>
+      <div class="ui-dialog-actions">
+        <button type="button" class="ui-btn ui-btn--secondary" data-dialog-cancel data-i18n="actionCancel">Cancel</button>
+        <button type="button" class="ui-btn ui-btn--danger" data-dialog-confirm data-i18n="actionConfirm">Confirm</button>
+      </div>
+    </dialog>
 
     <script type="module" src="options.js"></script>
   </body>

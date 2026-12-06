@@ -1,13 +1,24 @@
 {
   "manifest_version": 3,
-  "name": "YouCanRead",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
   "version": "0.1.0",
-  "description": "基于大语言模型、全文上下文分析与知识检索的原生体验网页翻译插件",
+  "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "__MSG_extName__",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "options_ui": {
     "page": "options.html",
@@ -31,8 +42,7 @@
     "storage",
     "unlimitedStorage",
     "scripting",
-    "activeTab",
-    "notifications"
+    "activeTab"
   ],
   "host_permissions": [
     "https://github.com/*",

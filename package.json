@@ -2,13 +2,17 @@
   "name": "youcanread",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "YouCanRead - Context-aware LLM browser translation extension powered by GitHub Copilot",
   "scripts": {
     "build": "bun scripts/build.mjs",
     "build:node": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "package": "node scripts/package.mjs",
+    "publish:cws": "node scripts/publish-cws.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.32",

@@ -36,7 +36,6 @@ export interface ExtensionSettings {
   selectedModel: string;
   targetLanguage: string;
   cachedModels: ModelOption[];
-  enableNotifications: boolean;
   cacheMaxSizeMb: number;
 }
 
@@ -222,7 +221,6 @@ export type BackgroundRequest =
   | { type: "REFRESH_MODELS" }
   | { type: "SET_MODEL"; modelId: string }
   | { type: "SET_TARGET_LANGUAGE"; languageCode: string }
-  | { type: "SET_ENABLE_NOTIFICATIONS"; enabled: boolean }
   | { type: "SET_CACHE_MAX_SIZE_MB"; maxSizeMb: number }
   | { type: "GET_CACHE_STATS" }
   | { type: "CLEAR_PERSISTENT_CACHE" }
@@ -280,22 +278,56 @@ export type BackgroundRequest =
       sessionId: string;
     }
   | {
-      type: "REPORT_PROGRESS_NOTIFICATION";
+      type: "REPORT_TAB_PROGRESS";
       sessionId: string;
-      kind: ProgressNotificationKind;
-      title?: string;
+      status: Exclude<TabProgressStatus, "idle">;
       message: string;
       progress?: number;
-      autoClearMs?: number;
+      targetLanguage?: string;
+      targetLanguageLabel?: string;
+      pageState?: PageTranslationState;
     }
   | {
-      type: "CLEAR_PROGRESS_NOTIFICATION";
+      type: "CLEAR_TAB_PROGRESS";
       sessionId?: string;
+    }
+  | {
+      type: "GET_TAB_PROGRESS";
+      tabId: number;
+    }
+  | {
+      type: "TRIGGER_TAB_TRANSLATION";
+      tabId: number;
+      mode?: TriggerTranslationMode;
+    }
+  | {
+      type: "CANCEL_TAB_TRANSLATION";
+      tabId: number;
+    }
+  | {
+      type: "RESTORE_TAB_ORIGINAL";
+      tabId: number;
     }
   | { type: "GET_TOKEN_USAGE" }
   | { type: "CLEAR_TOKEN_USAGE" };
 
-export type ProgressNotificationKind = "progress" | "done" | "warning" | "error" | "info";
+export type TabProgressStatus = "idle" | "progress" | "done" | "warning" | "error" | "info";
+
+export type PageTranslationState = "idle" | "translating" | "translated";
+
+export type TriggerTranslationMode = "toggle" | "start" | "restart";
+
+export interface TabProgressState {
+  tabId: number;
+  sessionId: string;
+  status: TabProgressStatus;
+  message: string;
+  progress?: number;
+  targetLanguage?: string;
+  targetLanguageLabel?: string;
+  pageState?: PageTranslationState;
+  updatedAt: number;
+}
 
 export type ContextProgressStage = "analyzing" | "searching" | "refining";
 
@@ -306,6 +338,13 @@ export type ContentMessage =
       targetLanguageLabel: string;
       sessionId: string;
       modelId?: string;
+      mode?: TriggerTranslationMode;
+    }
+  | {
+      type: "CANCEL_PAGE_TRANSLATION";
+    }
+  | {
+      type: "RESTORE_PAGE_ORIGINAL";
     }
   | {
       type: "CONTEXT_PROGRESS";

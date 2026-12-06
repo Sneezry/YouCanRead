@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import type {
   InferenceProvider,
   LlmTokenUsage,
@@ -431,13 +432,13 @@ export function formatDateTime(ts: number): string {
 export function formatRelativeTime(ts: number, now = Date.now()): string {
   if (!ts) return "—";
   const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return t("timeJustNow");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 60) return diffMin === 1 ? t("timeMinuteAgo") : t("timeMinutesAgo", diffMin);
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
+  if (diffHr < 24) return diffHr === 1 ? t("timeHourAgo") : t("timeHoursAgo", diffHr);
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay} 天前`;
+  if (diffDay < 7) return diffDay === 1 ? t("timeDayAgo") : t("timeDaysAgo", diffDay);
   return formatDateTime(ts);
 }
 

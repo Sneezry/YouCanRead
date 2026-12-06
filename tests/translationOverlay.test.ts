@@ -3,10 +3,20 @@ import { splitBlockIntoSingleNodeBlocks, type ExtractedTextBlock } from "../src/
 import {
   alignRectToCapBaseline,
   clipRect,
+  computeBlockBounds,
+  computeBlockSweepIntensity,
+  computeCanvasViewportMetrics,
+  computeRadarLightBand,
+  computeRadarScanState,
+  createRadarLightBandBrushes,
   DEFAULT_FONT_LINE_METRICS,
+  findTermOccurrencesInText,
   measureFontLineMetrics,
   mergeLineRects,
+  paintAnalyzedBlockOutline,
+  paintRadarScanLine,
   paintScanningLineRects,
+  paintTermHighlightRects,
   type RectBox
 } from "../src/content/translationOverlay.js";
 
@@ -234,5 +244,197 @@ describe("translationOverlay geometry & fallback decomposition", () => {
     } finally {
       globalThis.getComputedStyle = prevGetComputedStyle;
     }
+  });
+
+  it("computes tight chunk bounds from measured text line rects", () => {
+    expect(computeBlockBounds([])).toBeNull();
+
+    const bounds = computeBlockBounds([
+      rect(40, 120, 300, 18),
+      rect(40, 144, 240, 18),
+      rect(64, 168, 120, 18)
+    ]);
+    expect(bounds).toEqual({
+      left: 40,
+      top: 120,
+      right: 340,
+      bottom: 186,
+      width: 300,
+      height: 66
+    });
+  });
+
+  it("finds non-overlapping proper-noun matches with ASCII word boundaries and CJK support", () => {
+    const text = "Protocol notes: Malenia inflicts Scarlet Rot (not rotisserie). マレニアの腐敗。";
+    const spans = findTermOccurrencesInText(text, ["Rot", "Scarlet Rot", "malenia", "マレニア"]);
+
+    expect(spans.map((s) => text.slice(s.start, s.end))).toEqual([
+      "Malenia",
+      "Scarlet Rot",
+      "マレニア"
+    ]);
+    // "Protocol" and "rotisserie" must NOT match "Rot"
+    expect(spans.some((s) => text.slice(s.start, s.end).toLowerCase() === "rot")).toBe(false);
+  });
+
+  it("illuminates chunks only inside the passing light strip and fades cleanly to zero behind it", () => {
+    const vh = 800;
+    const block = rect(60, 300, 420, 60);
+
+    // Before light strip reaches block: completely unlit
+    const beforeScan = computeRadarScanState(180, vh);
+    const beforeBand = computeRadarLightBand(beforeScan, vh);
+    expect(beforeBand.bandBottom).toBeLessThan(block.top);
+    expect(computeBlockSweepIntensity(block, beforeScan, vh)).toBe(0);
+
+    // While light strip intersects block: peak illumination
+    const duringScan = computeRadarScanState(720, vh);
+    expect(duringScan.scanY).toBeGreaterThanOrEqual(block.top);
+    expect(duringScan.scanY).toBeLessThanOrEqual(block.bottom);
+    expect(computeBlockSweepIntensity(block, duringScan, vh)).toBeGreaterThan(0.9);
+
+    // Inside trailing tail just behind beam: partial smooth falloff
+    const tailScan = computeRadarScanState(960, vh);
+    const tailIntensity = computeBlockSweepIntensity(block, tailScan, vh);
+    expect(tailIntensity).toBeGreaterThan(0.05);
+    expect(tailIntensity).toBeLessThan(0.8);
+
+    // Once trailing edge clears the block: returns completely to 0
+    const passedScan = computeRadarScanState(1450, vh);
+    expect(computeBlockSweepIntensity(block, passedScan, vh)).toBe(0);
+  });
+
+  it("paints blue-purple radar beam, localized light-strip chunk outlines, and term highlight boxes", () => {
+    const createMockCtx = () => {
+      const fills: number[] = [];
+      const strokes: number[] = [];
+      const fillRects: Array<[number, number, number, number]> = [];
+      const gradients: Array<{ coords: [number, number, number, number]; stops: Array<[number, string]> }> = [];
+      let clipped = 0;
+
+      const ctx = {
+        fillStyle: null as unknown,
+        strokeStyle: null as unknown,
+        lineWidth: 1,
+        shadowColor: "",
+        shadowBlur: 0,
+        save() {},
+        restore() {},
+        beginPath() {},
+        moveTo() {},
+        arcTo() {},
+        closePath() {},
+        clip() {
+          clipped++;
+        },
+        fill() {
+          fills.push(1);
+        },
+        stroke() {
+          strokes.push(this.lineWidth);
+        },
+        fillRect(x: number, y: number, w: number, h: number) {
+          fillRects.push([x, y, w, h]);
+        },
+        createLinearGradient(x0: number, y0: number, x1: number, y1: number) {
+          const entry = {
+            coords: [x0, y0, x1, y1] as [number, number, number, number],
+            stops: [] as Array<[number, string]>
+          };
+          gradients.push(entry);
+          return {
+            addColorStop(offset: number, color: string) {
+              entry.stops.push([offset, color]);
+            }
+          };
+        }
+      } as unknown as CanvasRenderingContext2D;
+
+      return { ctx, fills, strokes, fillRects, gradients, getClipped: () => clipped };
+    };
+
+    // 1. Radar beam paints trailing wash + laser line + bright core
+    const radarMock = createMockCtx();
+    paintRadarScanLine(radarMock.ctx, 1200, 800, 320, 1, false);
+    expect(radarMock.fillRects).toHaveLength(3);
+    expect(radarMock.gradients[1]!.stops.some(([, c]) => c.includes("59, 130, 246"))).toBe(true);
+    expect(radarMock.gradients[1]!.stops.some(([, c]) => c.includes("168, 85, 247"))).toBe(true);
+
+    // 2. Shared light-strip brushes illuminate intersecting chunks locally and cull far chunks
+    const lightMock = createMockCtx();
+    const band = computeRadarLightBand({ scanY: 260, beamOpacity: 1, cycleIndex: 0 }, 800);
+    const brushes = createRadarLightBandBrushes(lightMock.ctx, band, false);
+    // Vertical viewport gradients fade to transparent at both ends
+    expect(lightMock.gradients).toHaveLength(3);
+    expect(lightMock.gradients[1]!.coords[0]).toBe(0);
+    expect(lightMock.gradients[1]!.coords[2]).toBe(0);
+    expect(lightMock.gradients[1]!.stops[0]![1]).toContain(", 0)");
+    expect(lightMock.gradients[1]!.stops.at(-1)![1]).toContain(", 0)");
+
+    // Block far below the light strip is culled completely
+    paintAnalyzedBlockOutline(lightMock.ctx, rect(40, 520, 300, 120), brushes, false);
+    expect(lightMock.fills).toHaveLength(0);
+    expect(lightMock.strokes).toHaveLength(0);
+
+    // Tall block intersected mid-way by scanY=260 paints localized fill + primary & specular strokes
+    paintAnalyzedBlockOutline(lightMock.ctx, rect(40, 180, 300, 220), brushes, false);
+    expect(lightMock.fills).toHaveLength(1);
+    expect(lightMock.strokes).toHaveLength(2);
+
+    // 3. Static reduced-motion fallback paints uniform blue-purple outline
+    const outlineMock = createMockCtx();
+    paintAnalyzedBlockOutline(outlineMock.ctx, rect(40, 100, 300, 48), 0.42, false);
+    expect(outlineMock.fills).toHaveLength(1);
+    expect(outlineMock.strokes).toHaveLength(1);
+    expect(outlineMock.gradients[1]!.stops[0]![1]).toContain("59, 130, 246");
+    expect(outlineMock.gradients[1]!.stops[2]![1]).toContain("147, 51, 234");
+
+    // 3. Term highlight boxes paint fill + clipped sheen + glowing border (and skip sheen in reduced motion)
+    const termAnim = createMockCtx();
+    paintTermHighlightRects(termAnim.ctx, [rect(100, 200, 74, 18)], 500, false, false);
+    expect(termAnim.fills).toHaveLength(1);
+    expect(termAnim.strokes).toHaveLength(1);
+    expect(termAnim.getClipped()).toBe(1);
+    expect(termAnim.fillRects).toHaveLength(1);
+
+    const termReduced = createMockCtx();
+    paintTermHighlightRects(termReduced.ctx, [rect(100, 200, 74, 18)], 500, true, true);
+    expect(termReduced.fills).toHaveLength(1);
+    expect(termReduced.strokes).toHaveLength(1);
+    expect(termReduced.getClipped()).toBe(0);
+    expect(termReduced.fillRects).toHaveLength(0);
+  });
+
+  it("matches canvas backing size and scale to actual CSS rect to avoid scrollbar-gutter drift", () => {
+    // Anthropic-style page: window.innerWidth=1574 includes 15px scrollbar, but canvas box is 1559px wide
+    const vp = computeCanvasViewportMetrics(
+      { left: 0, top: 0, width: 1559, height: 840 },
+      1574,
+      840,
+      1.25
+    );
+    expect(vp.cssWidth).toBe(1559);
+    expect(vp.cssHeight).toBe(840);
+    expect(vp.pixelWidth).toBe(1949); // Math.round(1559 * 1.25)
+    expect(vp.pixelHeight).toBe(1050);
+    // Drawing at x=1350 CSS px must map back to exact CSS x=1350 after canvas scaling
+    const drawnPx = (1350 - vp.offsetX) * vp.scaleX;
+    const renderedCssX = vp.offsetX + (drawnPx / vp.pixelWidth) * vp.cssWidth;
+    expect(renderedCssX).toBeCloseTo(1350, 6);
+
+    // Non-zero canvas offset (e.g. transformed documentElement) preserves 1:1 coordinate alignment
+    const offsetVp = computeCanvasViewportMetrics(
+      { left: 12, top: 8, width: 1200, height: 700 },
+      1280,
+      720,
+      1.5
+    );
+    const xOnCanvas = (900 - offsetVp.offsetX) * offsetVp.scaleX;
+    expect(offsetVp.offsetX + (xOnCanvas / offsetVp.pixelWidth) * offsetVp.cssWidth).toBeCloseTo(900, 6);
+
+    // Graceful fallback when canvas rect is unavailable or zero-sized
+    const fallbackVp = computeCanvasViewportMetrics({ left: 0, top: 0, width: 0, height: 0 }, 1440, 900, 2);
+    expect(fallbackVp.cssWidth).toBe(1440);
+    expect(fallbackVp.pixelWidth).toBe(2880);
   });
 });

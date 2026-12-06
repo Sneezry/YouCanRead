@@ -1,0 +1,727 @@
+{
+  "extName": {
+    "message": "YouCanRead"
+  },
+  "extDescription": {
+    "message": "基於大型語言模型、全文上下文分析與知識檢索的原生體驗網頁翻譯擴充功能"
+  },
+  "navMainAria": {
+    "message": "主導覽"
+  },
+  "navQuickAria": {
+    "message": "快捷入口"
+  },
+  "navSettings": {
+    "message": "設定"
+  },
+  "navUsage": {
+    "message": "用量"
+  },
+  "actionCancel": {
+    "message": "取消"
+  },
+  "actionConfirm": {
+    "message": "確認"
+  },
+  "actionClear": {
+    "message": "清除"
+  },
+  "actionExport": {
+    "message": "匯出"
+  },
+  "actionReset": {
+    "message": "重設"
+  },
+  "actionRetry": {
+    "message": "重試"
+  },
+  "actionOpenSettings": {
+    "message": "前往設定"
+  },
+  "actionSignOut": {
+    "message": "登出"
+  },
+  "langZhCN": {
+    "message": "簡體中文"
+  },
+  "langZhTW": {
+    "message": "繁體中文"
+  },
+  "langEn": {
+    "message": "英語"
+  },
+  "langJa": {
+    "message": "日語"
+  },
+  "langKo": {
+    "message": "韓語"
+  },
+  "langFr": {
+    "message": "法語"
+  },
+  "langDe": {
+    "message": "德語"
+  },
+  "langEs": {
+    "message": "西班牙語"
+  },
+  "langRu": {
+    "message": "俄語"
+  },
+  "langPt": {
+    "message": "葡萄牙語"
+  },
+  "langIt": {
+    "message": "義大利語"
+  },
+  "langAr": {
+    "message": "阿拉伯語"
+  },
+  "targetLanguageFallback": {
+    "message": "目標語言"
+  },
+  "contextMenuTitle": {
+    "message": "YouCanRead：翻譯為$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "繁體中文"
+      }
+    }
+  },
+  "contextMenuViewOriginal": {
+    "message": "YouCanRead：檢視原文"
+  },
+  "contextMenuCancelTranslation": {
+    "message": "YouCanRead：取消翻譯"
+  },
+  "optionsPageTitle": {
+    "message": "設定 · YouCanRead"
+  },
+  "optionsHeading": {
+    "message": "設定"
+  },
+  "optionsSectionAccount": {
+    "message": "帳號"
+  },
+  "optionsSectionTranslation": {
+    "message": "翻譯"
+  },
+  "optionsSectionData": {
+    "message": "資料"
+  },
+  "optionsAuthChecking": {
+    "message": "正在檢查登入狀態"
+  },
+  "optionsAuthHint": {
+    "message": "登入以使用 Copilot 翻譯"
+  },
+  "optionsSignInGitHub": {
+    "message": "登入 GitHub"
+  },
+  "optionsSigningIn": {
+    "message": "正在取得授權碼…"
+  },
+  "optionsDeviceCodeLabel": {
+    "message": "授權碼"
+  },
+  "optionsCopyAndAuthorize": {
+    "message": "複製並前往授權"
+  },
+  "authDeviceStatusPrompt": {
+    "message": "複製授權碼後，在 GitHub 頁面貼上確認。"
+  },
+  "authDeviceStatusCopied": {
+    "message": "已複製授權碼，正在等待 GitHub 確認…"
+  },
+  "authDeviceStatusOpened": {
+    "message": "已開啟 GitHub 頁面，請輸入上方授權碼。"
+  },
+  "authDeviceCodeExpired": {
+    "message": "授權碼已過期，請重新登入。"
+  },
+  "authDeviceTimeExpired": {
+    "message": "已過期"
+  },
+  "authDeviceTimeRemaining": {
+    "message": "剩餘 $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "1:30"
+      }
+    }
+  },
+  "optionsModelLabel": {
+    "message": "模型"
+  },
+  "optionsModelSignInFirst": {
+    "message": "請先登入"
+  },
+  "optionsModelNoneAvailable": {
+    "message": "沒有可用模型，請重新整理"
+  },
+  "optionsRefreshModelsAria": {
+    "message": "重新整理模型清單"
+  },
+  "optionsModelsRefreshing": {
+    "message": "正在重新整理…"
+  },
+  "optionsModelsUpdatedOne": {
+    "message": "已更新 1 個模型"
+  },
+  "optionsModelsUpdatedMany": {
+    "message": "已更新 $COUNT$ 個模型",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "optionsTargetLanguageLabel": {
+    "message": "目標語言"
+  },
+  "optionsContextMenuPrefix": {
+    "message": "右鍵選單："
+  },
+  "optionsCacheLabel": {
+    "message": "翻譯快取"
+  },
+  "optionsCacheLoading": {
+    "message": "讀取中…"
+  },
+  "optionsCacheOff": {
+    "message": "關閉"
+  },
+  "optionsCacheDisabled": {
+    "message": "已關閉"
+  },
+  "optionsCacheRecommended": {
+    "message": "$SIZE$ MB（推薦）",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "optionsCacheUsed": {
+    "message": "已使用 $USED$ / $MAX$ MB",
+    "placeholders": {
+      "used": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "max": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
+  },
+  "optionsClearCacheTitle": {
+    "message": "清除翻譯快取"
+  },
+  "optionsClearCacheDesc": {
+    "message": "清除後，再次翻譯網頁將重新向模型發出請求。"
+  },
+  "optionsCacheCleared": {
+    "message": "已清除快取"
+  },
+  "optionsUsageLabel": {
+    "message": "Token 用量"
+  },
+  "optionsUsageEmpty": {
+    "message": "尚無紀錄"
+  },
+  "optionsUsageSummaryOne": {
+    "message": "總計 $TOKENS$ · 1 個網頁",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      }
+    }
+  },
+  "optionsUsageSummaryMany": {
+    "message": "總計 $TOKENS$ · $PAGES$ 個網頁",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      },
+      "pages": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "optionsViewUsageDetail": {
+    "message": "檢視詳情"
+  },
+  "popupLoading": {
+    "message": "正在讀取…"
+  },
+  "popupLocalFile": {
+    "message": "本機檔案"
+  },
+  "popupUnauthTitle": {
+    "message": "尚未登入 GitHub"
+  },
+  "popupUnauthMessage": {
+    "message": "登入後即可翻譯目前網頁"
+  },
+  "popupSignInButton": {
+    "message": "前往登入"
+  },
+  "popupUnsupportedTitle": {
+    "message": "目前頁面不支援翻譯"
+  },
+  "popupIdleTitle": {
+    "message": "尚未翻譯"
+  },
+  "popupTranslateTo": {
+    "message": "翻譯為$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "繁體中文"
+      }
+    }
+  },
+  "popupTranslatingTitle": {
+    "message": "翻譯中"
+  },
+  "popupCancelButton": {
+    "message": "取消翻譯"
+  },
+  "popupDoneTitle": {
+    "message": "已翻譯為$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "繁體中文"
+      }
+    }
+  },
+  "popupRestoreButton": {
+    "message": "還原原文"
+  },
+  "popupWarningTitle": {
+    "message": "翻譯部分完成"
+  },
+  "popupRetranslateButton": {
+    "message": "重新翻譯"
+  },
+  "popupErrorTitle": {
+    "message": "翻譯未完成"
+  },
+  "usagePageTitle": {
+    "message": "用量 · YouCanRead"
+  },
+  "usageHeading": {
+    "message": "用量"
+  },
+  "usageLoadingAria": {
+    "message": "正在載入用量資料"
+  },
+  "usageEmptyTitle": {
+    "message": "尚無用量紀錄"
+  },
+  "usageEmptyDesc": {
+    "message": "右鍵翻譯任意網頁後，這裡會自動統計模型與網頁的 Token 消耗。"
+  },
+  "usageOverviewAria": {
+    "message": "總覽"
+  },
+  "usageMetricTotalTokens": {
+    "message": "總 Token"
+  },
+  "usageMetricInput": {
+    "message": "輸入"
+  },
+  "usageMetricOutput": {
+    "message": "輸出"
+  },
+  "usageMetricCacheHit": {
+    "message": "快取命中"
+  },
+  "usageMetricRequests": {
+    "message": "請求"
+  },
+  "usageMetricTotal": {
+    "message": "總計"
+  },
+  "usageSectionModels": {
+    "message": "依模型"
+  },
+  "usageModelsTableAria": {
+    "message": "依模型統計"
+  },
+  "usageColModel": {
+    "message": "模型"
+  },
+  "usageColPage": {
+    "message": "網頁"
+  },
+  "usageColLastUsed": {
+    "message": "最近"
+  },
+  "usageColTime": {
+    "message": "時間"
+  },
+  "usageColInputOutput": {
+    "message": "輸入 / 輸出"
+  },
+  "usageSectionPages": {
+    "message": "依網頁"
+  },
+  "usagePagesTableAria": {
+    "message": "依網頁統計"
+  },
+  "usageSearchPlaceholder": {
+    "message": "搜尋標題、網址或模型"
+  },
+  "usageSearchAria": {
+    "message": "搜尋網頁或模型"
+  },
+  "usageFilterModelAria": {
+    "message": "依模型篩選"
+  },
+  "usageFilterAllModels": {
+    "message": "全部模型"
+  },
+  "usageSortAria": {
+    "message": "排序方式"
+  },
+  "usageSortRecent": {
+    "message": "最近使用"
+  },
+  "usageSortTotal": {
+    "message": "用量由高到低"
+  },
+  "usageSortCacheRate": {
+    "message": "快取命中率"
+  },
+  "usageFilteredEmpty": {
+    "message": "沒有符合的網頁"
+  },
+  "usageClearFilters": {
+    "message": "清除篩選"
+  },
+  "usagePageCountOne": {
+    "message": "1 個網頁"
+  },
+  "usagePageCountMany": {
+    "message": "$COUNT$ 個網頁",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "usageKpiTotalTitleOne": {
+    "message": "$TOKENS$ tokens · 1 次請求",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "1,200"
+      }
+    }
+  },
+  "usageKpiTotalTitleMany": {
+    "message": "$TOKENS$ tokens · $REQUESTS$ 次請求",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12,500"
+      },
+      "requests": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "usageTokensWithReasoning": {
+    "message": "$OUTPUT$ tokens（含思考 $REASONING$）",
+    "placeholders": {
+      "output": {
+        "content": "$1",
+        "example": "2,400"
+      },
+      "reasoning": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "usageInclReasoning": {
+    "message": "含思考 $REASONING$",
+    "placeholders": {
+      "reasoning": {
+        "content": "$1",
+        "example": "600"
+      }
+    }
+  },
+  "usageCacheHitRatio": {
+    "message": "快取命中 $CACHED$ / $INPUT$",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "input": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
+  },
+  "usageCacheHitDetail": {
+    "message": "快取命中 $CACHED$ ($RATE$)",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "rate": {
+        "content": "$2",
+        "example": "80%"
+      }
+    }
+  },
+  "usageRequestSplit": {
+    "message": "上下文 $CONTEXT$ · 翻譯 $TRANSLATION$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "2"
+      },
+      "translation": {
+        "content": "$2",
+        "example": "6"
+      }
+    }
+  },
+  "usageModelBreakdown": {
+    "message": "模型分佈"
+  },
+  "usageRecentSessions": {
+    "message": "最近紀錄"
+  },
+  "usageClearAllTitle": {
+    "message": "清除用量統計"
+  },
+  "usageClearAllDesc": {
+    "message": "清除後，所有模型與網頁的歷史 Token 統計將被永久刪除。"
+  },
+  "timeJustNow": {
+    "message": "剛剛"
+  },
+  "timeMinuteAgo": {
+    "message": "1 分鐘前"
+  },
+  "timeMinutesAgo": {
+    "message": "$COUNT$ 分鐘前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "timeHourAgo": {
+    "message": "1 小時前"
+  },
+  "timeHoursAgo": {
+    "message": "$COUNT$ 小時前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "timeDayAgo": {
+    "message": "1 天前"
+  },
+  "timeDaysAgo": {
+    "message": "$COUNT$ 天前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "progressAnalyzingPage": {
+    "message": "正在理解頁面內容"
+  },
+  "progressAnalyzingNewPage": {
+    "message": "正在理解新頁面內容"
+  },
+  "progressCheckingTerms": {
+    "message": "正在核對專有名詞譯法"
+  },
+  "progressRefiningStyle": {
+    "message": "正在統一全文譯法"
+  },
+  "progressTranslatingTo": {
+    "message": "正在翻譯為$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "繁體中文"
+      }
+    }
+  },
+  "progressTranslatingMore": {
+    "message": "正在翻譯後續內容"
+  },
+  "progressTranslatingDynamic": {
+    "message": "正在翻譯新增內容"
+  },
+  "statusNoTranslationNeeded": {
+    "message": "目前頁面無需翻譯"
+  },
+  "statusScrollForMore": {
+    "message": "向下捲動時將自動翻譯其餘內容"
+  },
+  "statusPartialFailure": {
+    "message": "部分內容未能譯出"
+  },
+  "statusPartialDynamicFailure": {
+    "message": "部分新增內容未能譯出"
+  },
+  "statusDynamicPaused": {
+    "message": "已暫停自動翻譯新增內容"
+  },
+  "errorLoginRequired": {
+    "message": "請先在擴充功能設定中登入 GitHub 帳號"
+  },
+  "errorSignInFirst": {
+    "message": "請先登入 GitHub 帳號"
+  },
+  "errorModelRequired": {
+    "message": "請先在擴充功能設定中選擇可用的大型語言模型"
+  },
+  "errorUnsupportedPage": {
+    "message": "目前頁面不支援翻譯"
+  },
+  "errorExtensionReloaded": {
+    "message": "擴充功能已更新或重新載入，請重新整理目前頁面後重試"
+  },
+  "errorBackgroundDisconnected": {
+    "message": "擴充功能背景服務連線中斷，正在嘗試重新連線"
+  },
+  "errorBackgroundTimeout": {
+    "message": "擴充功能背景服務無回應（可能已無回應，請重新載入擴充功能或重新整理頁面後重試）"
+  },
+  "errorBackgroundUnavailable": {
+    "message": "無法連線到擴充功能背景服務"
+  },
+  "errorTranslationRequestFailed": {
+    "message": "翻譯請求失敗"
+  },
+  "errorGitHubLoginRequestFailed": {
+    "message": "無法發起 GitHub 登入請求（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorGitHubInvalidDeviceResponse": {
+    "message": "GitHub 回傳了無效的裝置授權資訊"
+  },
+  "errorGitHubPollFailed": {
+    "message": "查詢 GitHub 授權狀態失敗（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorDeviceCodeExpired": {
+    "message": "裝置授權碼已過期，請重新點擊登入 GitHub。"
+  },
+  "errorGitHubAuthCancelled": {
+    "message": "已取消 GitHub 授權。"
+  },
+  "errorGitHubAuthFailed": {
+    "message": "GitHub 授權失敗：$REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "access_denied"
+      }
+    }
+  },
+  "errorUnknown": {
+    "message": "未知錯誤"
+  },
+  "errorGitHubAuthTimeout": {
+    "message": "等待 GitHub 授權逾時，請重試。"
+  },
+  "errorGitHubUserFetchFailed": {
+    "message": "取得 GitHub 使用者資訊失敗（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "errorGitHubUsernameMissing": {
+    "message": "無法解析 GitHub 使用者名稱"
+  },
+  "errorCopilotAccessDenied": {
+    "message": "目前 GitHub 帳號無法存取 Copilot 模型介面（token exchange HTTP $STATUS$）。請確認帳號已啟用 GitHub Copilot 訂閱後重新登入。",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "403"
+      }
+    }
+  },
+  "errorFetchCopilotModelsFailed": {
+    "message": "取得 Copilot 模型清單失敗（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorFetchGitHubModelsFailed": {
+    "message": "取得 GitHub Models 模型清單失敗（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorLlmRequestFailed": {
+    "message": "模型呼叫失敗（HTTP $STATUS$）：$DETAIL$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "429"
+      },
+      "detail": {
+        "content": "$2",
+        "example": "Too Many Requests"
+      }
+    }
+  },
+  "errorLlmMaxRetries": {
+    "message": "模型呼叫超過最大重試次數"
+  },
+  "errorInvalidTranslationJson": {
+    "message": "模型回傳的翻譯結果不是有效的 JSON 格式"
+  }
+}

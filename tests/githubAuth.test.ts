@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   fetchAvailableModels,
@@ -6,6 +8,13 @@ import {
   resolveInferenceSession
 } from "../src/background/githubAuth.js";
 import { chatComplete } from "../src/background/llmClient.js";
+import {
+  applyAuthUiToElements,
+  formatRemainingDeviceTime,
+  getExpiredDeviceCodeMessage,
+  resolveAuthUiViewModel,
+  type AuthUiElements
+} from "../src/options/authUi.js";
 import type { GitHubAuthState, ModelOption } from "../src/shared/types.js";
 
 function installMockChromeStorage() {
@@ -230,5 +239,193 @@ describe("githubAuth & llmClient", () => {
     expect(calledUrls).toContain("https://api.githubcopilot.com/responses");
     expect(res.toolCalls).toHaveLength(1);
     expect(res.toolCalls[0]?.name).toBe("lookup_official_term");
+  });
+});
+
+function createFakeAuthElements(): AuthUiElements & {
+  attrs: Record<string, string>;
+  avatarSrc: () => string | null;
+} {
+  const stageAttrs: Record<string, string> = {};
+  const avatarAttrs = new Map<string, string>();
+  const makeBox = (hidden = false) => ({ hidden });
+  const makeText = (hidden = false) => ({ hidden, textContent: "" as string | null });
+
+  return {
+    attrs: stageAttrs,
+    avatarSrc: () => avatarAttrs.get("src") ?? null,
+    authStageEl: {
+      setAttribute(name, value) {
+        stageAttrs[name] = value;
+      }
+    },
+    authLoadingEl: makeBox(false),
+    authSignedOutEl: makeBox(true),
+    authDeviceFlowEl: makeBox(true),
+    authSignedInEl: makeBox(true),
+    authErrorEl: makeText(true),
+    deviceCodeEl: makeText(false),
+    deviceExpiryEl: makeText(true),
+    deviceStatusEl: makeText(false),
+    userAvatarEl: {
+      hidden: true,
+      alt: "",
+      getAttribute(name) {
+        return avatarAttrs.get(name) ?? null;
+      },
+      setAttribute(name, value) {
+        avatarAttrs.set(name, value);
+      },
+      removeAttribute(name) {
+        avatarAttrs.delete(name);
+      }
+    },
+    userAvatarFallbackEl: makeText(true),
+    userNameEl: makeText(false),
+    userProviderEl: makeText(false)
+  };
+}
+
+describe("options GitHub login UI state machine & CSS/HTML invariants", () => {
+  it("enforces shared ui.css [hidden], unified app shell, alertdialog, and safe auth markup", () => {
+    const rootDir = path.resolve(import.meta.dir, "..");
+    const uiCss = fs.readFileSync(path.join(rootDir, "public", "ui.css"), "utf8");
+    const optionsCss = fs.readFileSync(path.join(rootDir, "public", "options.css"), "utf8");
+    const usageCss = fs.readFileSync(path.join(rootDir, "public", "usage.css"), "utf8");
+    const optionsHtml = fs.readFileSync(path.join(rootDir, "public", "options.html"), "utf8");
+    const usageHtml = fs.readFileSync(path.join(rootDir, "public", "usage.html"), "utf8");
+
+    expect(uiCss).toMatch(/\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;\s*\}/);
+    expect(uiCss).toMatch(/prefers-reduced-motion/);
+    expect(uiCss + optionsCss + usageCss).not.toMatch(/infinite/);
+
+    for (const html of [optionsHtml, usageHtml]) {
+      expect(html).toMatch(/<link[^>]*href="ui\.css"/);
+      expect(html).toMatch(/class="app-header"/);
+      expect(html).toMatch(/class="app-nav"/);
+      expect(html).toMatch(/<dialog[^>]*id="confirm-dialog"[^>]*role="alertdialog"/);
+    }
+
+    expect(optionsHtml).not.toMatch(/id="user-avatar"[^>]*\bsrc=""/);
+    expect(optionsHtml).toMatch(/<div[^>]*id="auth-device-flow"[^>]*\bhidden\b/);
+    expect(optionsHtml).toMatch(/<div[^>]*id="auth-signed-in"[^>]*\bhidden\b/);
+    expect(optionsHtml).toMatch(/data-i18n-aria-label="optionsRefreshModelsAria"/);
+    expect(optionsHtml).toMatch(/aria-label="Refresh models"/);
+  });
+
+  it("renders strictly mutually exclusive panels across signed-out, device-flow, signed-in, and logout", () => {
+    const els = createFakeAuthElements();
+    const avatarState = { failedUrl: "" };
+    const now = 1_700_000_000_000;
+
+    // 1. Before login: only signed-out button visible; no broken avatar or device code
+    const signedOutView = resolveAuthUiViewModel(null, { status: "idle" }, now);
+    applyAuthUiToElements(els, signedOutView, avatarState, { nowMs: now });
+    expect(els.attrs["data-auth-state"]).toBe("signed-out");
+    expect(els.authSignedOutEl.hidden).toBe(false);
+    expect(els.authDeviceFlowEl.hidden).toBe(true);
+    expect(els.authSignedInEl.hidden).toBe(true);
+    expect(els.authLoadingEl.hidden).toBe(true);
+    expect(els.avatarSrc()).toBeNull();
+    expect(els.userAvatarEl.hidden).toBe(true);
+    expect(els.deviceCodeEl.textContent).toBe("");
+
+    // 2. During device flow: only one-time code box visible; signed-in account hidden
+    const pendingView = resolveAuthUiViewModel(
+      null,
+      {
+        status: "pending",
+        userCode: "WXYZ-1234",
+        verificationUri: "https://github.com/login/device",
+        expiresAt: now + 90_000
+      },
+      now
+    );
+    applyAuthUiToElements(els, pendingView, avatarState, { nowMs: now });
+    expect(els.attrs["data-auth-state"]).toBe("device-flow");
+    expect(els.authSignedOutEl.hidden).toBe(true);
+    expect(els.authDeviceFlowEl.hidden).toBe(false);
+    expect(els.authSignedInEl.hidden).toBe(true);
+    expect(els.deviceCodeEl.textContent).toBe("WXYZ-1234");
+    expect(els.deviceExpiryEl.textContent).toBe("1:30 left");
+    expect(els.avatarSrc()).toBeNull();
+
+    // 3. After login (even with stale pending deviceState): only signed-in account visible, device code cleared & hidden
+    const auth: GitHubAuthState = {
+      accessToken: "gho_live",
+      provider: "copilot",
+      user: {
+        login: "octocat",
+        name: "The Octocat",
+        avatarUrl: "https://avatars.githubusercontent.com/u/583231?v=4"
+      }
+    };
+    const signedInView = resolveAuthUiViewModel(
+      auth,
+      { status: "pending", userCode: "WXYZ-1234", expiresAt: now + 90_000 },
+      now
+    );
+    applyAuthUiToElements(els, signedInView, avatarState, { nowMs: now });
+    expect(els.attrs["data-auth-state"]).toBe("signed-in");
+    expect(els.authSignedOutEl.hidden).toBe(true);
+    expect(els.authDeviceFlowEl.hidden).toBe(true);
+    expect(els.authSignedInEl.hidden).toBe(false);
+    expect(els.deviceCodeEl.textContent).toBe("");
+    expect(els.avatarSrc()).toBe("https://avatars.githubusercontent.com/u/583231?v=4");
+    expect(els.userAvatarEl.hidden).toBe(false);
+    expect(els.userAvatarFallbackEl.hidden).toBe(true);
+    expect(els.userNameEl.textContent).toBe("The Octocat (@octocat)");
+    expect(els.userProviderEl.textContent).toBe("GitHub Copilot");
+
+    // 4. Logout clears avatar src & account text and restores signed-out state
+    const loggedOutView = resolveAuthUiViewModel(null, { status: "idle" }, now);
+    applyAuthUiToElements(els, loggedOutView, avatarState, { nowMs: now });
+    expect(els.authSignedOutEl.hidden).toBe(false);
+    expect(els.authDeviceFlowEl.hidden).toBe(true);
+    expect(els.authSignedInEl.hidden).toBe(true);
+    expect(els.avatarSrc()).toBeNull();
+    expect(els.userNameEl.textContent).toBe("");
+  });
+
+  it("falls back cleanly to monogram avatar when avatarUrl is missing or failed to load", () => {
+    const els = createFakeAuthElements();
+    const avatarState = { failedUrl: "https://avatars.githubusercontent.com/u/999?v=4" };
+
+    const auth: GitHubAuthState = {
+      accessToken: "gho_live",
+      provider: "github-models",
+      user: {
+        login: "sneezry",
+        name: null,
+        avatarUrl: "https://avatars.githubusercontent.com/u/999?v=4"
+      }
+    };
+    const view = resolveAuthUiViewModel(auth);
+    applyAuthUiToElements(els, view, avatarState);
+
+    expect(els.avatarSrc()).toBeNull();
+    expect(els.userAvatarEl.hidden).toBe(true);
+    expect(els.userAvatarFallbackEl.hidden).toBe(false);
+    expect(els.userAvatarFallbackEl.textContent).toBe("S");
+    expect(els.userProviderEl.textContent).toBe("GitHub Models");
+  });
+
+  it("expires stale pending device flows back to signed-out with an error message", () => {
+    const now = 1_700_000_000_000;
+    const view = resolveAuthUiViewModel(
+      null,
+      {
+        status: "pending",
+        userCode: "OLD-CODE",
+        expiresAt: now - 1000
+      },
+      now
+    );
+
+    expect(view.phase).toBe("signed-out");
+    expect(view.showDeviceFlow).toBe(false);
+    expect(view.showSignedOut).toBe(true);
+    expect(view.errorMessage).toBe(getExpiredDeviceCodeMessage());
+    expect(formatRemainingDeviceTime(now - 1000, now)).toBe("Expired");
   });
 });

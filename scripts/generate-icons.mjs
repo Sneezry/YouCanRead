@@ -1,148 +1,202 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const outDir = path.resolve(import.meta.dirname, "../public/icons");
-fs.mkdirSync(outDir, { recursive: true });
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const iconsDir = path.resolve(__dirname, "../public/icons");
+const svgPath = path.join(iconsDir, "logo.svg");
+const SIZES = [16, 32, 48, 128];
 
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c ^= buf[i];
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+if (!fs.existsSync(svgPath)) {
+  throw new Error(`SVG source of truth not found at ${svgPath}`);
+}
+
+const svgSource = fs.readFileSync(svgPath, "utf8");
+
+function findCommand(cmd) {
+  const probe = process.platform === "win32" ? "where" : "which";
+  try {
+    const out = execFileSync(probe, [cmd], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const first = out.split(/\r?\n/).find((line) => line.trim().length > 0);
+    return first ? first.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function findBrowserExecutable() {
+  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) {
+    return process.env.CHROME_PATH;
+  }
+
+  const candidates = [];
+  if (process.platform === "win32") {
+    const roots = [
+      process.env.PROGRAMFILES,
+      process.env["PROGRAMFILES(X86)"],
+      process.env.LOCALAPPDATA
+    ].filter(Boolean);
+    for (const root of roots) {
+      candidates.push(
+        path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+        path.join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+      );
+    }
+  } else if (process.platform === "darwin") {
+    candidates.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+    );
+  } else {
+    for (const bin of [
+      "google-chrome",
+      "google-chrome-stable",
+      "chromium",
+      "chromium-browser",
+      "microsoft-edge",
+      "brave-browser"
+    ]) {
+      const resolved = findCommand(bin);
+      if (resolved) candidates.push(resolved);
     }
   }
-  return (c ^ 0xffffffff) >>> 0;
+
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
 
-function chunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const typeBuf = Buffer.from(type, "ascii");
-  const crcBuf = Buffer.alloc(4);
-  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-  return Buffer.concat([len, typeBuf, data, crcBuf]);
+function injectSvgDimensions(svg, size) {
+  return svg.replace(/<svg\b([^>]*)>/i, (_match, attrs) => {
+    const cleaned = attrs.replace(/\s+(?:width|height)\s*=\s*["'][^"']*["']/gi, "");
+    return `<svg${cleaned} width="${size}" height="${size}">`;
+  });
 }
 
-function encodePng(width, height, rgba) {
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  const stride = width * 4;
-  const raw = Buffer.alloc((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (stride + 1)] = 0;
-    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+function validatePng(buffer, expectedSize) {
+  const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (buffer.length < 24 || !buffer.subarray(0, 8).equals(pngSig)) {
+    throw new Error(`Invalid PNG output for ${expectedSize}x${expectedSize}`);
   }
-
-  const compressed = zlib.deflateSync(raw, { level: 9 });
-  return Buffer.concat([
-    signature,
-    chunk("IHDR", ihdr),
-    chunk("IDAT", compressed),
-    chunk("IEND", Buffer.alloc(0))
-  ]);
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  if (width !== expectedSize || height !== expectedSize) {
+    throw new Error(`Unexpected PNG dimensions: got ${width}x${height}, expected ${expectedSize}x${expectedSize}`);
+  }
 }
 
-function distSegment(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+function rasterizeWithBrowser(browserPath, svg, sizes) {
+  const entries = sizes.map((size) => ({
+    size,
+    dataUri: `data:image/svg+xml;base64,${Buffer.from(injectSvgDimensions(svg, size), "utf8").toString("base64")}`
+  }));
+
+  const html = `<!doctype html>
+<html>
+<body>
+<pre id="ycr-out"></pre>
+<script>
+const entries = ${JSON.stringify(entries)};
+Promise.all(entries.map(({ size, dataUri }) => new Promise((resolve, reject) => {
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(img, 0, 0, size, size);
+    resolve([size, canvas.toDataURL("image/png").split(",")[1]]);
+  };
+  img.onerror = () => reject(new Error("Failed to decode SVG at size " + size));
+  img.src = dataUri;
+}))).then((pairs) => {
+  const result = Object.fromEntries(pairs);
+  document.getElementById("ycr-out").textContent = JSON.stringify(result);
+}).catch((err) => {
+  document.getElementById("ycr-out").textContent = "ERROR:" + err.message;
+});
+</script>
+</body>
+</html>`;
+
+  const tmpHtml = path.join(os.tmpdir(), `ycr-icons-${process.pid}-${Date.now()}.html`);
+  fs.writeFileSync(tmpHtml, html, "utf8");
+  try {
+    const fileUrl = `file:///${tmpHtml.replace(/\\/g, "/")}`;
+    const dom = execFileSync(
+      browserPath,
+      ["--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=5000", "--dump-dom", fileUrl],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }
+    );
+    const match = dom.match(/<pre id="ycr-out">([\s\S]*?)<\/pre>/);
+    if (!match || !match[1].startsWith("{")) {
+      throw new Error(`Browser rasterization failed: ${match ? match[1] : "no output captured"}`);
+    }
+    const decoded = JSON.parse(match[1]);
+    return Object.fromEntries(
+      sizes.map((size) => {
+        const png = Buffer.from(decoded[String(size)], "base64");
+        validatePng(png, size);
+        return [size, png];
+      })
+    );
+  } finally {
+    fs.rmSync(tmpHtml, { force: true });
+  }
 }
 
-function renderIcon(size) {
-  const buf = Buffer.alloc(size * size * 4);
-  const samples = 4; // 4x4 supersampling for crisp edges
-  const invSamples = 1 / (samples * samples);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      let rAcc = 0;
-      let gAcc = 0;
-      let bAcc = 0;
-      let aAcc = 0;
-
-      for (let sy = 0; sy < samples; sy++) {
-        for (let sx = 0; sx < samples; sx++) {
-          const u = (x + (sx + 0.5) / samples) / size;
-          const v = (y + (sy + 0.5) / samples) / size;
-
-          // Rounded square mask
-          const pad = 0.06;
-          const rad = 0.24;
-          const cx = Math.max(pad + rad, Math.min(1 - pad - rad, u));
-          const cy = Math.max(pad + rad, Math.min(1 - pad - rad, v));
-          const dRect = Math.hypot(u - cx, v - cy);
-          if (dRect > rad) continue;
-
-          // Deep indigo-to-cyan gradient background
-          const t = Math.max(0, Math.min(1, u * 0.55 + v * 0.65));
-          let r = 29 + (14 - 29) * t;
-          let g = 78 + (165 - 78) * t;
-          let b = 216 + (233 - 216) * t;
-
-          // Open book / page fold silhouette + sleek "Y" / translation spark glyph in crisp white
-          const stroke = 0.065;
-          // Left page arc/outline + right page outline forming an open book
-          const dLeftTop = distSegment(u, v, 0.22, 0.34, 0.48, 0.42);
-          const dLeftBot = distSegment(u, v, 0.22, 0.68, 0.48, 0.74);
-          const dLeftEdge = distSegment(u, v, 0.22, 0.34, 0.22, 0.68);
-          const dRightTop = distSegment(u, v, 0.78, 0.34, 0.52, 0.42);
-          const dRightBot = distSegment(u, v, 0.78, 0.68, 0.52, 0.74);
-          const dRightEdge = distSegment(u, v, 0.78, 0.34, 0.78, 0.68);
-          const dSpine = distSegment(u, v, 0.5, 0.42, 0.5, 0.74);
-
-          // Text lines on pages
-          const dLine1 = distSegment(u, v, 0.29, 0.47, 0.43, 0.51);
-          const dLine2 = distSegment(u, v, 0.29, 0.57, 0.43, 0.61);
-          const dLine3 = distSegment(u, v, 0.57, 0.51, 0.71, 0.47);
-          const dLine4 = distSegment(u, v, 0.57, 0.61, 0.71, 0.57);
-
-          // Small AI sparkle diamond above the spine
-          const spark = Math.abs(u - 0.5) + Math.abs(v - 0.23);
-
-          const bookDist = Math.min(dLeftTop, dLeftBot, dLeftEdge, dRightTop, dRightBot, dRightEdge, dSpine);
-          const lineDist = Math.min(dLine1, dLine2, dLine3, dLine4);
-
-          if (bookDist < stroke * 0.55 || lineDist < stroke * 0.42 || spark < 0.075) {
-            r = 255;
-            g = 255;
-            b = 255;
-          }
-
-          rAcc += r;
-          gAcc += g;
-          bAcc += b;
-          aAcc += 255;
+function rasterizeWithCliFallback(sizes) {
+  const resvg = findCommand("resvg");
+  if (resvg) {
+    return Object.fromEntries(
+      sizes.map((size) => {
+        const out = path.join(os.tmpdir(), `ycr-resvg-${process.pid}-${size}.png`);
+        try {
+          execFileSync(resvg, ["-w", String(size), "-h", String(size), svgPath, out], { stdio: "ignore" });
+          const png = fs.readFileSync(out);
+          validatePng(png, size);
+          return [size, png];
+        } finally {
+          fs.rmSync(out, { force: true });
         }
-      }
-
-      const idx = (y * size + x) * 4;
-      if (aAcc > 0) {
-        buf[idx] = Math.round(rAcc / (aAcc / 255));
-        buf[idx + 1] = Math.round(gAcc / (aAcc / 255));
-        buf[idx + 2] = Math.round(bAcc / (aAcc / 255));
-        buf[idx + 3] = Math.round(aAcc * invSamples);
-      }
-    }
+      })
+    );
   }
 
-  return encodePng(size, size, buf);
+  const rsvgConvert = findCommand("rsvg-convert");
+  if (rsvgConvert) {
+    return Object.fromEntries(
+      sizes.map((size) => {
+        const png = execFileSync(rsvgConvert, ["-w", String(size), "-h", String(size), svgPath], {
+          maxBuffer: 10 * 1024 * 1024
+        });
+        validatePng(png, size);
+        return [size, png];
+      })
+    );
+  }
+
+  return null;
 }
 
-for (const size of [16, 32, 48, 128]) {
-  const png = renderIcon(size);
-  fs.writeFileSync(path.join(outDir, `icon-${size}.png`), png);
+fs.mkdirSync(iconsDir, { recursive: true });
+
+const browser = findBrowserExecutable();
+const pngMap = browser ? rasterizeWithBrowser(browser, svgSource, SIZES) : rasterizeWithCliFallback(SIZES);
+
+if (!pngMap) {
+  throw new Error(
+    "No SVG rasterizer found. Install Chrome/Edge (or set CHROME_PATH), or install resvg/rsvg-convert."
+  );
 }
 
-console.log("Generated icons in public/icons/");
+for (const size of SIZES) {
+  const outPath = path.join(iconsDir, `icon-${size}.png`);
+  fs.writeFileSync(outPath, pngMap[size]);
+}
+
+console.log(`Generated PNG icons (${SIZES.join(", ")}) from public/icons/logo.svg`);
