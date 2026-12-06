@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import type { BackgroundRequest, BackgroundResponse } from "./types.js";
 
 export const KEEPALIVE_PORT_NAME = "youcanread-keepalive";
@@ -47,14 +48,14 @@ export function classifyTransportError(error: unknown): BackgroundTransportError
   const msg = error instanceof Error ? error.message : String(error ?? "");
   if (CONTEXT_INVALIDATED_RE.test(msg)) {
     return new BackgroundTransportError(
-      "扩展已更新或重载，请刷新当前页面后重试",
+      t("errorExtensionReloaded"),
       "context_invalidated",
       false
     );
   }
   if (TRANSIENT_DISCONNECT_RE.test(msg)) {
     return new BackgroundTransportError(
-      "扩展后台服务连接中断，正在尝试重新连接",
+      t("errorBackgroundDisconnected"),
       "disconnected",
       true
     );
@@ -135,7 +136,7 @@ function raceWithTimeout<T>(
     const timer = setTimeout(() => {
       reject(
         new BackgroundTransportError(
-          "扩展后台服务无响应（可能已卡死，请重载扩展或刷新页面后重试）",
+          t("errorBackgroundTimeout"),
           "timeout",
           retryOnTimeout
         )
@@ -175,7 +176,7 @@ export async function sendRuntimeMessage<T>(
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (!options.sendMessageImpl && !checkContext()) {
       throw new BackgroundTransportError(
-        "扩展已更新或重载，请刷新当前页面后重试",
+        t("errorExtensionReloaded"),
         "context_invalidated",
         false
       );
@@ -189,10 +190,10 @@ export async function sendRuntimeMessage<T>(
       );
 
       if (!res) {
-        throw new BackgroundTransportError("无法连接到扩展后台服务", "no_response", true);
+        throw new BackgroundTransportError(t("errorBackgroundUnavailable"), "no_response", true);
       }
       if (!res.ok) {
-        throw new Error(res.error || "翻译请求失败");
+        throw new Error(res.error || t("errorTranslationRequestFailed"));
       }
       return res.data as T;
     } catch (error) {
@@ -213,7 +214,7 @@ export async function sendRuntimeMessage<T>(
 
   throw lastError instanceof Error
     ? lastError
-    : new BackgroundTransportError("无法连接到扩展后台服务", "disconnected", false);
+    : new BackgroundTransportError(t("errorBackgroundUnavailable"), "disconnected", false);
 }
 
 export interface ServiceWorkerKeepaliveOptions {

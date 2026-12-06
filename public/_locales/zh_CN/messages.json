@@ -1,0 +1,727 @@
+{
+  "extName": {
+    "message": "YouCanRead"
+  },
+  "extDescription": {
+    "message": "基于大语言模型、全文上下文分析与知识检索的原生体验网页翻译插件"
+  },
+  "navMainAria": {
+    "message": "主导航"
+  },
+  "navQuickAria": {
+    "message": "快捷入口"
+  },
+  "navSettings": {
+    "message": "设置"
+  },
+  "navUsage": {
+    "message": "用量"
+  },
+  "actionCancel": {
+    "message": "取消"
+  },
+  "actionConfirm": {
+    "message": "确认"
+  },
+  "actionClear": {
+    "message": "清空"
+  },
+  "actionExport": {
+    "message": "导出"
+  },
+  "actionReset": {
+    "message": "重置"
+  },
+  "actionRetry": {
+    "message": "重试"
+  },
+  "actionOpenSettings": {
+    "message": "前往设置"
+  },
+  "actionSignOut": {
+    "message": "退出"
+  },
+  "langZhCN": {
+    "message": "简体中文"
+  },
+  "langZhTW": {
+    "message": "繁體中文"
+  },
+  "langEn": {
+    "message": "英语"
+  },
+  "langJa": {
+    "message": "日语"
+  },
+  "langKo": {
+    "message": "韩语"
+  },
+  "langFr": {
+    "message": "法语"
+  },
+  "langDe": {
+    "message": "德语"
+  },
+  "langEs": {
+    "message": "西班牙语"
+  },
+  "langRu": {
+    "message": "俄语"
+  },
+  "langPt": {
+    "message": "葡萄牙语"
+  },
+  "langIt": {
+    "message": "意大利语"
+  },
+  "langAr": {
+    "message": "阿拉伯语"
+  },
+  "targetLanguageFallback": {
+    "message": "目标语言"
+  },
+  "contextMenuTitle": {
+    "message": "YouCanRead：翻译为$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "简体中文"
+      }
+    }
+  },
+  "contextMenuViewOriginal": {
+    "message": "YouCanRead：查看原文"
+  },
+  "contextMenuCancelTranslation": {
+    "message": "YouCanRead：取消翻译"
+  },
+  "optionsPageTitle": {
+    "message": "设置 · YouCanRead"
+  },
+  "optionsHeading": {
+    "message": "设置"
+  },
+  "optionsSectionAccount": {
+    "message": "账号"
+  },
+  "optionsSectionTranslation": {
+    "message": "翻译"
+  },
+  "optionsSectionData": {
+    "message": "数据"
+  },
+  "optionsAuthChecking": {
+    "message": "正在检查登录状态"
+  },
+  "optionsAuthHint": {
+    "message": "登录以使用 Copilot 翻译"
+  },
+  "optionsSignInGitHub": {
+    "message": "登录 GitHub"
+  },
+  "optionsSigningIn": {
+    "message": "获取授权码…"
+  },
+  "optionsDeviceCodeLabel": {
+    "message": "授权码"
+  },
+  "optionsCopyAndAuthorize": {
+    "message": "复制并前往授权"
+  },
+  "authDeviceStatusPrompt": {
+    "message": "复制授权码后，在 GitHub 页面粘贴确认。"
+  },
+  "authDeviceStatusCopied": {
+    "message": "已复制授权码，等待 GitHub 确认…"
+  },
+  "authDeviceStatusOpened": {
+    "message": "已打开 GitHub 页面，请输入上方授权码。"
+  },
+  "authDeviceCodeExpired": {
+    "message": "授权码已过期，请重新登录。"
+  },
+  "authDeviceTimeExpired": {
+    "message": "已过期"
+  },
+  "authDeviceTimeRemaining": {
+    "message": "剩余 $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "1:30"
+      }
+    }
+  },
+  "optionsModelLabel": {
+    "message": "模型"
+  },
+  "optionsModelSignInFirst": {
+    "message": "请先登录"
+  },
+  "optionsModelNoneAvailable": {
+    "message": "暂无可用模型，请刷新"
+  },
+  "optionsRefreshModelsAria": {
+    "message": "刷新模型列表"
+  },
+  "optionsModelsRefreshing": {
+    "message": "正在刷新…"
+  },
+  "optionsModelsUpdatedOne": {
+    "message": "已更新 1 个模型"
+  },
+  "optionsModelsUpdatedMany": {
+    "message": "已更新 $COUNT$ 个模型",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "optionsTargetLanguageLabel": {
+    "message": "目标语言"
+  },
+  "optionsContextMenuPrefix": {
+    "message": "右键菜单："
+  },
+  "optionsCacheLabel": {
+    "message": "翻译缓存"
+  },
+  "optionsCacheLoading": {
+    "message": "读取中…"
+  },
+  "optionsCacheOff": {
+    "message": "关闭"
+  },
+  "optionsCacheDisabled": {
+    "message": "已关闭"
+  },
+  "optionsCacheRecommended": {
+    "message": "$SIZE$ MB（推荐）",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "optionsCacheUsed": {
+    "message": "已用 $USED$ / $MAX$ MB",
+    "placeholders": {
+      "used": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "max": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
+  },
+  "optionsClearCacheTitle": {
+    "message": "清空翻译缓存"
+  },
+  "optionsClearCacheDesc": {
+    "message": "清空后，再次翻译网页将重新请求模型。"
+  },
+  "optionsCacheCleared": {
+    "message": "已清空缓存"
+  },
+  "optionsUsageLabel": {
+    "message": "Token 用量"
+  },
+  "optionsUsageEmpty": {
+    "message": "暂无记录"
+  },
+  "optionsUsageSummaryOne": {
+    "message": "总计 $TOKENS$ · 1 个网页",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      }
+    }
+  },
+  "optionsUsageSummaryMany": {
+    "message": "总计 $TOKENS$ · $PAGES$ 个网页",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      },
+      "pages": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "optionsViewUsageDetail": {
+    "message": "查看详情"
+  },
+  "popupLoading": {
+    "message": "正在读取…"
+  },
+  "popupLocalFile": {
+    "message": "本地文件"
+  },
+  "popupUnauthTitle": {
+    "message": "未登录 GitHub"
+  },
+  "popupUnauthMessage": {
+    "message": "登录后即可翻译当前网页"
+  },
+  "popupSignInButton": {
+    "message": "前往登录"
+  },
+  "popupUnsupportedTitle": {
+    "message": "当前页面不支持翻译"
+  },
+  "popupIdleTitle": {
+    "message": "未翻译"
+  },
+  "popupTranslateTo": {
+    "message": "翻译为$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "简体中文"
+      }
+    }
+  },
+  "popupTranslatingTitle": {
+    "message": "翻译中"
+  },
+  "popupCancelButton": {
+    "message": "取消翻译"
+  },
+  "popupDoneTitle": {
+    "message": "已翻译为$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "简体中文"
+      }
+    }
+  },
+  "popupRestoreButton": {
+    "message": "还原原文"
+  },
+  "popupWarningTitle": {
+    "message": "翻译部分完成"
+  },
+  "popupRetranslateButton": {
+    "message": "重新翻译"
+  },
+  "popupErrorTitle": {
+    "message": "翻译未完成"
+  },
+  "usagePageTitle": {
+    "message": "用量 · YouCanRead"
+  },
+  "usageHeading": {
+    "message": "用量"
+  },
+  "usageLoadingAria": {
+    "message": "正在加载用量数据"
+  },
+  "usageEmptyTitle": {
+    "message": "暂无用量记录"
+  },
+  "usageEmptyDesc": {
+    "message": "右键翻译任意网页后，这里会自动统计模型与网页的 Token 消耗。"
+  },
+  "usageOverviewAria": {
+    "message": "总览"
+  },
+  "usageMetricTotalTokens": {
+    "message": "总 Token"
+  },
+  "usageMetricInput": {
+    "message": "输入"
+  },
+  "usageMetricOutput": {
+    "message": "输出"
+  },
+  "usageMetricCacheHit": {
+    "message": "缓存命中"
+  },
+  "usageMetricRequests": {
+    "message": "请求"
+  },
+  "usageMetricTotal": {
+    "message": "总计"
+  },
+  "usageSectionModels": {
+    "message": "按模型"
+  },
+  "usageModelsTableAria": {
+    "message": "按模型统计"
+  },
+  "usageColModel": {
+    "message": "模型"
+  },
+  "usageColPage": {
+    "message": "网页"
+  },
+  "usageColLastUsed": {
+    "message": "最近"
+  },
+  "usageColTime": {
+    "message": "时间"
+  },
+  "usageColInputOutput": {
+    "message": "输入 / 输出"
+  },
+  "usageSectionPages": {
+    "message": "按网页"
+  },
+  "usagePagesTableAria": {
+    "message": "按网页统计"
+  },
+  "usageSearchPlaceholder": {
+    "message": "搜索标题、网址或模型"
+  },
+  "usageSearchAria": {
+    "message": "搜索网页或模型"
+  },
+  "usageFilterModelAria": {
+    "message": "按模型筛选"
+  },
+  "usageFilterAllModels": {
+    "message": "全部模型"
+  },
+  "usageSortAria": {
+    "message": "排序方式"
+  },
+  "usageSortRecent": {
+    "message": "最近使用"
+  },
+  "usageSortTotal": {
+    "message": "用量从高到低"
+  },
+  "usageSortCacheRate": {
+    "message": "缓存命中率"
+  },
+  "usageFilteredEmpty": {
+    "message": "没有匹配的网页"
+  },
+  "usageClearFilters": {
+    "message": "清除筛选"
+  },
+  "usagePageCountOne": {
+    "message": "1 个网页"
+  },
+  "usagePageCountMany": {
+    "message": "$COUNT$ 个网页",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "usageKpiTotalTitleOne": {
+    "message": "$TOKENS$ tokens · 1 次请求",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "1,200"
+      }
+    }
+  },
+  "usageKpiTotalTitleMany": {
+    "message": "$TOKENS$ tokens · $REQUESTS$ 次请求",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12,500"
+      },
+      "requests": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "usageTokensWithReasoning": {
+    "message": "$OUTPUT$ tokens（含思考 $REASONING$）",
+    "placeholders": {
+      "output": {
+        "content": "$1",
+        "example": "2,400"
+      },
+      "reasoning": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "usageInclReasoning": {
+    "message": "含思考 $REASONING$",
+    "placeholders": {
+      "reasoning": {
+        "content": "$1",
+        "example": "600"
+      }
+    }
+  },
+  "usageCacheHitRatio": {
+    "message": "缓存命中 $CACHED$ / $INPUT$",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "input": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
+  },
+  "usageCacheHitDetail": {
+    "message": "缓存命中 $CACHED$ ($RATE$)",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "rate": {
+        "content": "$2",
+        "example": "80%"
+      }
+    }
+  },
+  "usageRequestSplit": {
+    "message": "上下文 $CONTEXT$ · 翻译 $TRANSLATION$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "2"
+      },
+      "translation": {
+        "content": "$2",
+        "example": "6"
+      }
+    }
+  },
+  "usageModelBreakdown": {
+    "message": "模型分布"
+  },
+  "usageRecentSessions": {
+    "message": "最近记录"
+  },
+  "usageClearAllTitle": {
+    "message": "清空用量统计"
+  },
+  "usageClearAllDesc": {
+    "message": "清空后，所有模型与网页的历史 Token 统计将被永久删除。"
+  },
+  "timeJustNow": {
+    "message": "刚刚"
+  },
+  "timeMinuteAgo": {
+    "message": "1 分钟前"
+  },
+  "timeMinutesAgo": {
+    "message": "$COUNT$ 分钟前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "timeHourAgo": {
+    "message": "1 小时前"
+  },
+  "timeHoursAgo": {
+    "message": "$COUNT$ 小时前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "timeDayAgo": {
+    "message": "1 天前"
+  },
+  "timeDaysAgo": {
+    "message": "$COUNT$ 天前",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "progressAnalyzingPage": {
+    "message": "正在理解页面内容"
+  },
+  "progressAnalyzingNewPage": {
+    "message": "正在理解新页面内容"
+  },
+  "progressCheckingTerms": {
+    "message": "正在核对专有名词译法"
+  },
+  "progressRefiningStyle": {
+    "message": "正在统一全文译法"
+  },
+  "progressTranslatingTo": {
+    "message": "正在翻译为$LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "简体中文"
+      }
+    }
+  },
+  "progressTranslatingMore": {
+    "message": "正在翻译后续内容"
+  },
+  "progressTranslatingDynamic": {
+    "message": "正在翻译新增内容"
+  },
+  "statusNoTranslationNeeded": {
+    "message": "当前页面无需翻译"
+  },
+  "statusScrollForMore": {
+    "message": "向下滚动时将自动翻译其余内容"
+  },
+  "statusPartialFailure": {
+    "message": "部分内容未能译出"
+  },
+  "statusPartialDynamicFailure": {
+    "message": "部分新增内容未能译出"
+  },
+  "statusDynamicPaused": {
+    "message": "已暂停自动翻译新增内容"
+  },
+  "errorLoginRequired": {
+    "message": "请先在插件设置中登录 GitHub 账号"
+  },
+  "errorSignInFirst": {
+    "message": "请先登录 GitHub 账号"
+  },
+  "errorModelRequired": {
+    "message": "请先在插件设置中选择可用的大语言模型"
+  },
+  "errorUnsupportedPage": {
+    "message": "当前页面不支持翻译"
+  },
+  "errorExtensionReloaded": {
+    "message": "扩展已更新或重载，请刷新当前页面后重试"
+  },
+  "errorBackgroundDisconnected": {
+    "message": "扩展后台服务连接中断，正在尝试重新连接"
+  },
+  "errorBackgroundTimeout": {
+    "message": "扩展后台服务无响应（可能已卡死，请重载扩展或刷新页面后重试）"
+  },
+  "errorBackgroundUnavailable": {
+    "message": "无法连接到扩展后台服务"
+  },
+  "errorTranslationRequestFailed": {
+    "message": "翻译请求失败"
+  },
+  "errorGitHubLoginRequestFailed": {
+    "message": "无法发起 GitHub 登录请求（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorGitHubInvalidDeviceResponse": {
+    "message": "GitHub 返回了无效的设备授权信息"
+  },
+  "errorGitHubPollFailed": {
+    "message": "轮询 GitHub 授权状态失败（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorDeviceCodeExpired": {
+    "message": "设备授权码已过期，请重新点击登录 GitHub。"
+  },
+  "errorGitHubAuthCancelled": {
+    "message": "已取消 GitHub 授权。"
+  },
+  "errorGitHubAuthFailed": {
+    "message": "GitHub 授权失败：$REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "access_denied"
+      }
+    }
+  },
+  "errorUnknown": {
+    "message": "未知错误"
+  },
+  "errorGitHubAuthTimeout": {
+    "message": "等待 GitHub 授权超时，请重试。"
+  },
+  "errorGitHubUserFetchFailed": {
+    "message": "获取 GitHub 用户信息失败（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "errorGitHubUsernameMissing": {
+    "message": "无法解析 GitHub 用户名"
+  },
+  "errorCopilotAccessDenied": {
+    "message": "当前 GitHub 账号无法访问 Copilot 模型接口（token exchange HTTP $STATUS$）。请确认账号已启用 GitHub Copilot 订阅后重新登录。",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "403"
+      }
+    }
+  },
+  "errorFetchCopilotModelsFailed": {
+    "message": "获取 Copilot 模型列表失败（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorFetchGitHubModelsFailed": {
+    "message": "获取 GitHub Models 模型列表失败（HTTP $STATUS$）",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorLlmRequestFailed": {
+    "message": "模型调用失败（HTTP $STATUS$）：$DETAIL$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "429"
+      },
+      "detail": {
+        "content": "$2",
+        "example": "Too Many Requests"
+      }
+    }
+  },
+  "errorLlmMaxRetries": {
+    "message": "模型调用超过最大重试次数"
+  },
+  "errorInvalidTranslationJson": {
+    "message": "模型返回的翻译结果不是有效的 JSON 格式"
+  }
+}

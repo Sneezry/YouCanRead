@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>YouCanRead</title>
+  <defs>
+    <linearGradient id="ycr-blue" x1="6" y1="8" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#3B82F6" />
+    </linearGradient>
+    <linearGradient id="ycr-violet" x1="22" y1="20" x2="58" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#9333EA" />
+    </linearGradient>
+    <clipPath id="ycr-clip-a">
+      <path d="M 6 26 A 18 18 0 0 1 24 8 A 18 18 0 0 1 42 26 A 18 18 0 0 1 24 44 L 11 44 A 5 5 0 0 1 6 39 Z" />
+    </clipPath>
+  </defs>
+  <path
+    d="M 6 26 A 18 18 0 0 1 24 8 A 18 18 0 0 1 42 26 A 18 18 0 0 1 24 44 L 11 44 A 5 5 0 0 1 6 39 Z"
+    fill="url(#ycr-blue)"
+  />
+  <path
+    d="M 53 20 A 5 5 0 0 1 58 25 L 58 38 A 18 18 0 0 1 40 56 A 18 18 0 0 1 22 38 A 18 18 0 0 1 40 20 Z"
+    fill="url(#ycr-violet)"
+  />
+  <path
+    d="M 53 20 A 5 5 0 0 1 58 25 L 58 38 A 18 18 0 0 1 40 56 A 18 18 0 0 1 22 38 A 18 18 0 0 1 40 20 Z"
+    fill="#FFFFFF"
+    clip-path="url(#ycr-clip-a)"
+  />
+</svg>

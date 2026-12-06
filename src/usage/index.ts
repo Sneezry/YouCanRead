@@ -1,9 +1,10 @@
-import { getTargetLanguage } from "../shared/languages.js";
+import { openConfirmDialog } from "../shared/confirmDialog.js";
+import { applyI18nToDocument, t } from "../shared/i18n.js";
+import { getTargetLanguageLabel } from "../shared/languages.js";
 import { BackgroundTransportError, sendRuntimeMessage } from "../shared/runtimeMessaging.js";
 import {
   clearTokenUsageStore,
   computeCacheHitRate,
-  countPagesPerModel,
   createEmptyTokenUsageStore,
   formatCompactTokens,
   formatDateTime,
@@ -21,41 +22,38 @@ import type {
   TokenUsageStore
 } from "../shared/types.js";
 
-type PageSortKey = "recent" | "total" | "input" | "output" | "cache-rate" | "requests";
+type PageSortKey = "recent" | "total" | "cache-rate";
 
+const usageActionsEl = document.getElementById("usage-actions") as HTMLDivElement;
 const btnExportJsonEl = document.getElementById("btn-export-json") as HTMLButtonElement;
 const btnClearAllEl = document.getElementById("btn-clear-all") as HTMLButtonElement;
+const usageErrorEl = document.getElementById("usage-error") as HTMLParagraphElement;
+
+const usageLoadingEl = document.getElementById("usage-loading") as HTMLDivElement;
+const usageEmptyEl = document.getElementById("usage-empty") as HTMLElement;
+const usageContentEl = document.getElementById("usage-content") as HTMLDivElement;
 
 const kpiTotalTokensEl = document.getElementById("kpi-total-tokens") as HTMLElement;
-const kpiTotalSubEl = document.getElementById("kpi-total-sub") as HTMLSpanElement;
 const kpiInputTokensEl = document.getElementById("kpi-input-tokens") as HTMLElement;
-const kpiUncachedSubEl = document.getElementById("kpi-uncached-sub") as HTMLSpanElement;
-const kpiCachedTokensEl = document.getElementById("kpi-cached-tokens") as HTMLElement;
-const kpiCacheRateSubEl = document.getElementById("kpi-cache-rate-sub") as HTMLSpanElement;
 const kpiOutputTokensEl = document.getElementById("kpi-output-tokens") as HTMLElement;
-const kpiReasoningSubEl = document.getElementById("kpi-reasoning-sub") as HTMLSpanElement;
-const kpiPagesCountEl = document.getElementById("kpi-pages-count") as HTMLElement;
-const kpiScopeSubEl = document.getElementById("kpi-scope-sub") as HTMLSpanElement;
+const kpiCacheRateEl = document.getElementById("kpi-cache-rate") as HTMLElement;
 
-const usageUpdatedAtEl = document.getElementById("usage-updated-at") as HTMLSpanElement;
-const modelsEmptyEl = document.getElementById("models-empty") as HTMLDivElement;
-const modelsTableWrapEl = document.getElementById("models-table-wrap") as HTMLDivElement;
 const modelsTbodyEl = document.getElementById("models-tbody") as HTMLTableSectionElement;
 
-const pagesCountBadgeEl = document.getElementById("pages-count-badge") as HTMLSpanElement;
+const pagesCountEl = document.getElementById("pages-count") as HTMLSpanElement;
 const filterSearchEl = document.getElementById("filter-search") as HTMLInputElement;
 const filterModelEl = document.getElementById("filter-model") as HTMLSelectElement;
-const filterHostEl = document.getElementById("filter-host") as HTMLSelectElement;
 const sortPagesEl = document.getElementById("sort-pages") as HTMLSelectElement;
 const btnResetFiltersEl = document.getElementById("btn-reset-filters") as HTMLButtonElement;
-const activeFilterBannerEl = document.getElementById("active-filter-banner") as HTMLDivElement;
-const pagesEmptyEl = document.getElementById("pages-empty") as HTMLDivElement;
+const btnEmptyResetEl = document.getElementById("btn-empty-reset") as HTMLButtonElement;
+const pagesFilteredEmptyEl = document.getElementById("pages-filtered-empty") as HTMLDivElement;
 const pagesTableWrapEl = document.getElementById("pages-table-wrap") as HTMLDivElement;
 const pagesTbodyEl = document.getElementById("pages-tbody") as HTMLTableSectionElement;
 
+const confirmDialogEl = document.getElementById("confirm-dialog") as HTMLDialogElement | null;
+
 let currentStore: TokenUsageStore = createEmptyTokenUsageStore();
 let selectedModelFilter = new URLSearchParams(location.search).get("model") ?? "";
-let selectedHostFilter = "";
 let searchQuery = "";
 let currentSort: PageSortKey = "recent";
 const expandedRouteKeys = new Set<string>();
@@ -78,6 +76,25 @@ async function callBackground<T>(req: BackgroundRequest): Promise<T> {
 
 function isSafeHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url);
+}
+
+function createChevronSvg(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "page-chevron");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M6 3.5L10.5 8L6 12.5");
+  svg.appendChild(path);
+  return svg;
 }
 
 function getEffectivePageCounters(
@@ -110,196 +127,132 @@ function getEffectivePageCounters(
 
 function renderOverview(store: TokenUsageStore): void {
   const { totals } = store;
-  const pages = Object.values(store.pages);
-  const models = Object.values(store.byModel);
-  const hosts = new Set(pages.map((p) => p.hostname).filter(Boolean));
-  const hasData = totals.requestCount > 0 || models.length > 0 || pages.length > 0;
-
-  btnExportJsonEl.disabled = !hasData;
-  btnClearAllEl.disabled = !hasData;
+  const cacheRate = computeCacheHitRate(totals.inputTokens, totals.cachedInputTokens);
 
   kpiTotalTokensEl.textContent = formatCompactTokens(totals.totalTokens);
-  kpiTotalTokensEl.title = `${formatExactTokens(totals.totalTokens)} tokens`;
-  kpiTotalSubEl.textContent = `${formatExactTokens(totals.requestCount)} 次 API 请求`;
+  kpiTotalTokensEl.title =
+    totals.requestCount === 1
+      ? t("usageKpiTotalTitleOne", formatExactTokens(totals.totalTokens))
+      : t("usageKpiTotalTitleMany", [
+          formatExactTokens(totals.totalTokens),
+          formatExactTokens(totals.requestCount)
+        ]);
 
-  const uncachedInput = Math.max(0, totals.inputTokens - totals.cachedInputTokens);
   kpiInputTokensEl.textContent = formatCompactTokens(totals.inputTokens);
-  kpiInputTokensEl.title = `${formatExactTokens(totals.inputTokens)} input tokens`;
-  kpiUncachedSubEl.textContent = `未命中缓存 ${formatExactTokens(uncachedInput)}`;
-
-  const cacheRate = computeCacheHitRate(totals.inputTokens, totals.cachedInputTokens);
-  kpiCachedTokensEl.textContent = formatCompactTokens(totals.cachedInputTokens);
-  kpiCachedTokensEl.title = `${formatExactTokens(totals.cachedInputTokens)} cached input tokens`;
-  kpiCacheRateSubEl.textContent =
-    totals.cacheCreationTokens > 0
-      ? `命中率 ${formatPercent(cacheRate)} · 写入 ${formatCompactTokens(totals.cacheCreationTokens)}`
-      : `命中率 ${formatPercent(cacheRate)}`;
+  kpiInputTokensEl.title = `${formatExactTokens(totals.inputTokens)} tokens`;
 
   kpiOutputTokensEl.textContent = formatCompactTokens(totals.outputTokens);
-  kpiOutputTokensEl.title = `${formatExactTokens(totals.outputTokens)} output tokens`;
-  kpiReasoningSubEl.textContent =
+  kpiOutputTokensEl.title =
     totals.reasoningTokens > 0
-      ? `含思考 ${formatExactTokens(totals.reasoningTokens)}`
-      : "正文与摘要输出";
+      ? t("usageTokensWithReasoning", [
+          formatExactTokens(totals.outputTokens),
+          formatExactTokens(totals.reasoningTokens)
+        ])
+      : `${formatExactTokens(totals.outputTokens)} tokens`;
 
-  kpiPagesCountEl.textContent = formatExactTokens(pages.length);
-  kpiScopeSubEl.textContent = `${hosts.size} 个站点 · ${models.length} 个模型`;
-
-  usageUpdatedAtEl.textContent =
-    hasData && store.updatedAt > 0
-      ? `最近更新：${formatDateTime(store.updatedAt)}`
-      : "尚未产生统计记录";
+  kpiCacheRateEl.textContent = formatPercent(cacheRate);
+  kpiCacheRateEl.title = t("usageCacheHitRatio", [
+    formatExactTokens(totals.cachedInputTokens),
+    formatExactTokens(totals.inputTokens)
+  ]);
 }
 
 function renderModelsTable(store: TokenUsageStore): void {
   const models = Object.values(store.byModel).sort(
     (a, b) => b.totalTokens - a.totalTokens || b.requestCount - a.requestCount
   );
-  const pageCountByModel = countPagesPerModel(store);
-  const grandTotal = Math.max(1, store.totals.totalTokens);
 
-  const hasModels = models.length > 0;
-  modelsEmptyEl.hidden = hasModels;
-  modelsTableWrapEl.hidden = !hasModels;
   modelsTbodyEl.textContent = "";
-  if (!hasModels) return;
+  const canFilter = models.length > 1;
 
   for (const m of models) {
+    const isSelected = selectedModelFilter === m.modelId;
+    const isFilterable = canFilter || isSelected;
     const tr = document.createElement("tr");
-    tr.tabIndex = 0;
-    if (selectedModelFilter === m.modelId) {
-      tr.classList.add("selected");
+    if (isFilterable) {
+      tr.classList.add("is-filterable");
     }
-    const toggleModelFilter = () => {
-      selectedModelFilter = selectedModelFilter === m.modelId ? "" : m.modelId;
+    if (isSelected) {
+      tr.classList.add("is-selected");
+    }
+
+    const toggleFilter = (restoreFocus: boolean) => {
+      if (!isFilterable) return;
+      selectedModelFilter = isSelected ? "" : m.modelId;
       filterModelEl.value = selectedModelFilter;
       renderModelsTable(currentStore);
       renderPagesSection(currentStore);
-    };
-    tr.addEventListener("click", toggleModelFilter);
-    tr.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        toggleModelFilter();
+      if (restoreFocus) {
+        const nextBtn = modelsTbodyEl.querySelector<HTMLButtonElement>(
+          `button.model-filter-btn[data-model-id="${CSS.escape(m.modelId)}"]`
+        );
+        nextBtn?.focus();
       }
-    });
+    };
 
-    // Col 1: Model
-    const tdModel = document.createElement("td");
-    const cell = document.createElement("div");
-    cell.className = "model-cell";
-
-    const top = document.createElement("div");
-    top.className = "model-top";
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "model-name";
-    nameSpan.textContent = m.modelName || m.modelId;
-    top.appendChild(nameSpan);
-
-    if (m.modelName && m.modelName !== m.modelId) {
-      const code = document.createElement("span");
-      code.className = "code-tag";
-      code.textContent = m.modelId;
-      top.appendChild(code);
+    if (isFilterable) {
+      tr.addEventListener("click", () => toggleFilter(false));
     }
 
-    const badge = document.createElement("span");
-    badge.className = "provider-badge";
-    badge.textContent = m.vendor || (m.provider === "copilot" ? "Copilot" : "GitHub Models");
-    top.appendChild(badge);
-    cell.appendChild(top);
-
-    const sharePct = Math.min(100, Math.max(0, (m.totalTokens / grandTotal) * 100));
-    const shareBar = document.createElement("div");
-    shareBar.className = "share-bar";
-    shareBar.title = `占总消耗 ${formatPercent(sharePct)}`;
-    const shareFill = document.createElement("div");
-    shareFill.className = "share-bar-fill";
-    shareFill.style.width = `${Math.max(m.totalTokens > 0 ? 2 : 0, sharePct)}%`;
-    shareBar.appendChild(shareFill);
-    cell.appendChild(shareBar);
-    tdModel.appendChild(cell);
+    const tdModel = document.createElement("td");
+    if (isFilterable) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "model-filter-btn";
+      btn.dataset.modelId = m.modelId;
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+      btn.title = m.modelId;
+      if (isSelected) {
+        const dot = document.createElement("span");
+        dot.className = "model-selected-dot";
+        dot.setAttribute("aria-hidden", "true");
+        btn.appendChild(dot);
+      }
+      btn.append(document.createTextNode(m.modelName || m.modelId));
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        toggleFilter(ev.detail === 0);
+      });
+      tdModel.appendChild(btn);
+    } else {
+      const label = document.createElement("span");
+      label.textContent = m.modelName || m.modelId;
+      label.title = m.modelId;
+      tdModel.appendChild(label);
+    }
     tr.appendChild(tdModel);
 
-    // Col 2: Page count
-    const tdPages = document.createElement("td");
-    tdPages.className = "num";
-    tdPages.textContent = formatExactTokens(pageCountByModel.get(m.modelId) ?? 0);
-    tr.appendChild(tdPages);
-
-    // Col 3: Requests (context / translation)
-    const tdReqs = document.createElement("td");
-    tdReqs.className = "num";
-    tdReqs.append(document.createTextNode(formatExactTokens(m.requestCount)));
-    const reqSub = document.createElement("span");
-    reqSub.className = "cell-sub";
-    reqSub.textContent = `上下文 ${m.contextRequests} / 翻译 ${m.translationRequests}`;
-    tdReqs.appendChild(reqSub);
-    tr.appendChild(tdReqs);
-
-    // Col 4: Input
     const tdInput = document.createElement("td");
     tdInput.className = "num";
-    tdInput.append(document.createTextNode(formatExactTokens(m.inputTokens)));
-    const uncached = Math.max(0, m.inputTokens - m.cachedInputTokens);
-    const inputSub = document.createElement("span");
-    inputSub.className = "cell-sub";
-    inputSub.textContent = `未缓存 ${formatExactTokens(uncached)}`;
-    tdInput.appendChild(inputSub);
+    tdInput.textContent = formatExactTokens(m.inputTokens);
     tr.appendChild(tdInput);
 
-    // Col 5: Cached input + hit rate
-    const tdCached = document.createElement("td");
-    tdCached.className = "num";
-    const rate = computeCacheHitRate(m.inputTokens, m.cachedInputTokens);
-    const cachedSpan = document.createElement("span");
-    cachedSpan.className = m.cachedInputTokens > 0 ? "cache-text" : "";
-    cachedSpan.textContent = formatExactTokens(m.cachedInputTokens);
-    tdCached.appendChild(cachedSpan);
-    if (m.cachedInputTokens > 0) {
-      const pill = document.createElement("span");
-      pill.className = "cache-pill";
-      pill.textContent = formatPercent(rate);
-      tdCached.appendChild(pill);
-    }
-    if (m.cacheCreationTokens > 0) {
-      const writeSub = document.createElement("span");
-      writeSub.className = "cell-sub";
-      writeSub.textContent = `写入 ${formatExactTokens(m.cacheCreationTokens)}`;
-      tdCached.appendChild(writeSub);
-    }
-    tr.appendChild(tdCached);
-
-    // Col 6: Output (+ reasoning)
     const tdOutput = document.createElement("td");
     tdOutput.className = "num";
-    tdOutput.append(document.createTextNode(formatExactTokens(m.outputTokens)));
+    tdOutput.textContent = formatExactTokens(m.outputTokens);
     if (m.reasoningTokens > 0) {
-      const reasonSub = document.createElement("span");
-      reasonSub.className = "cell-sub";
-      reasonSub.textContent = `含思考 ${formatExactTokens(m.reasoningTokens)}`;
-      tdOutput.appendChild(reasonSub);
+      tdOutput.title = t("usageInclReasoning", formatExactTokens(m.reasoningTokens));
     }
     tr.appendChild(tdOutput);
 
-    // Col 7: Total + share
+    const tdCache = document.createElement("td");
+    tdCache.className = "num";
+    if (m.cachedInputTokens > 0) {
+      const rate = computeCacheHitRate(m.inputTokens, m.cachedInputTokens);
+      tdCache.textContent = formatPercent(rate);
+      tdCache.title = `${formatExactTokens(m.cachedInputTokens)} tokens`;
+    } else {
+      tdCache.textContent = "—";
+      tdCache.classList.add("muted-value");
+    }
+    tr.appendChild(tdCache);
+
     const tdTotal = document.createElement("td");
     tdTotal.className = "num";
     const strong = document.createElement("strong");
     strong.textContent = formatExactTokens(m.totalTokens);
     tdTotal.appendChild(strong);
-    const pctSub = document.createElement("span");
-    pctSub.className = "cell-sub";
-    pctSub.textContent = formatPercent(sharePct);
-    tdTotal.appendChild(pctSub);
     tr.appendChild(tdTotal);
-
-    // Col 8: Last used
-    const tdTime = document.createElement("td");
-    tdTime.className = "num";
-    tdTime.title = formatDateTime(m.lastUsedAt);
-    tdTime.textContent = formatRelativeTime(m.lastUsedAt);
-    tr.appendChild(tdTime);
 
     modelsTbodyEl.appendChild(tr);
   }
@@ -310,327 +263,248 @@ function populateFilterOptions(store: TokenUsageStore): void {
   filterModelEl.textContent = "";
   const allModelOpt = document.createElement("option");
   allModelOpt.value = "";
-  allModelOpt.textContent = "全部模型";
+  allModelOpt.textContent = t("usageFilterAllModels");
   filterModelEl.appendChild(allModelOpt);
+
   for (const m of models) {
     const opt = document.createElement("option");
     opt.value = m.modelId;
-    opt.textContent =
-      m.modelName && m.modelName !== m.modelId ? `${m.modelName} (${m.modelId})` : m.modelId;
+    opt.textContent = m.modelName || m.modelId;
     filterModelEl.appendChild(opt);
   }
+
   if (selectedModelFilter && !store.byModel[selectedModelFilter]) {
     selectedModelFilter = "";
   }
   filterModelEl.value = selectedModelFilter;
-
-  // Group hostnames by total tokens desc
-  const hostTotals = new Map<string, { tokens: number; count: number }>();
-  for (const page of Object.values(store.pages)) {
-    const host = page.hostname || "unknown";
-    const prev = hostTotals.get(host) ?? { tokens: 0, count: 0 };
-    prev.tokens += page.totals.totalTokens;
-    prev.count += 1;
-    hostTotals.set(host, prev);
-  }
-  const sortedHosts = Array.from(hostTotals.entries()).sort((a, b) => b[1].tokens - a[1].tokens);
-
-  filterHostEl.textContent = "";
-  const allHostOpt = document.createElement("option");
-  allHostOpt.value = "";
-  allHostOpt.textContent = "全部站点";
-  filterHostEl.appendChild(allHostOpt);
-  for (const [host, meta] of sortedHosts) {
-    const opt = document.createElement("option");
-    opt.value = host;
-    opt.textContent = `${host} (${meta.count})`;
-    filterHostEl.appendChild(opt);
-  }
-  if (selectedHostFilter && !hostTotals.has(selectedHostFilter)) {
-    selectedHostFilter = "";
-  }
-  filterHostEl.value = selectedHostFilter;
+  filterModelEl.hidden = models.length <= 1;
 }
 
-function createStackedBar(counters: TokenCounterSet): HTMLDivElement {
-  const bar = document.createElement("div");
-  bar.className = "stacked-bar";
-  const total = Math.max(1, counters.totalTokens);
-  const cachedPct = (counters.cachedInputTokens / total) * 100;
-  const uncachedInputPct =
-    (Math.max(0, counters.inputTokens - counters.cachedInputTokens) / total) * 100;
-  const outputPct = (counters.outputTokens / total) * 100;
+function createStatItem(label: string, value: string, note?: string): HTMLDivElement {
+  const item = document.createElement("div");
+  item.className = "detail-stat";
 
-  bar.title = `缓存命中 ${formatPercent(cachedPct)} · 未缓存输入 ${formatPercent(uncachedInputPct)} · 输出 ${formatPercent(outputPct)}`;
+  const labelEl = document.createElement("span");
+  labelEl.className = "detail-stat-label";
+  labelEl.textContent = label;
 
-  if (cachedPct > 0) {
-    const seg = document.createElement("div");
-    seg.className = "seg-cached";
-    seg.style.width = `${cachedPct}%`;
-    bar.appendChild(seg);
+  const valueEl = document.createElement("span");
+  valueEl.className = "detail-stat-value";
+  valueEl.textContent = value;
+
+  item.append(labelEl, valueEl);
+  if (note) {
+    const noteEl = document.createElement("span");
+    noteEl.className = "detail-stat-note";
+    noteEl.textContent = note;
+    item.appendChild(noteEl);
   }
-  if (uncachedInputPct > 0) {
-    const seg = document.createElement("div");
-    seg.className = "seg-input";
-    seg.style.width = `${uncachedInputPct}%`;
-    bar.appendChild(seg);
-  }
-  if (outputPct > 0) {
-    const seg = document.createElement("div");
-    seg.className = "seg-output";
-    seg.style.width = `${outputPct}%`;
-    bar.appendChild(seg);
-  }
-  return bar;
+  return item;
 }
 
-function buildExpandedPageDetailRow(page: PageTokenUsageRecord): HTMLTableRowElement {
+function buildExpandedPageDetailRow(
+  page: PageTokenUsageRecord,
+  detailRowId: string
+): HTMLTableRowElement {
   const detailTr = document.createElement("tr");
+  detailTr.id = detailRowId;
   detailTr.className = "page-detail-row";
   const detailTd = document.createElement("td");
-  detailTd.colSpan = 7;
+  detailTd.colSpan = 5;
 
   const panel = document.createElement("div");
   panel.className = "detail-panel";
 
-  // Top metadata line
-  const metaBar = document.createElement("div");
-  metaBar.className = "detail-meta-bar";
+  // Top row: full link + language / time
+  const top = document.createElement("div");
+  top.className = "detail-top";
 
   if (isSafeHttpUrl(page.url)) {
     const link = document.createElement("a");
-    link.className = "detail-url-full";
+    link.className = "detail-url";
     link.href = page.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = page.url;
-    metaBar.appendChild(link);
+    top.appendChild(link);
   } else {
     const span = document.createElement("span");
+    span.className = "detail-meta";
     span.textContent = page.url;
-    metaBar.appendChild(span);
+    top.appendChild(span);
   }
 
-  const timeMeta = document.createElement("span");
-  const langLabel = page.targetLanguage ? getTargetLanguage(page.targetLanguage).menuLabel : "";
-  timeMeta.textContent = [
-    langLabel ? `目标语言：${langLabel}` : "",
-    `首次：${formatDateTime(page.firstUsedAt)}`,
-    `最近：${formatDateTime(page.lastUsedAt)}`
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  metaBar.appendChild(timeMeta);
-  panel.appendChild(metaBar);
+  const meta = document.createElement("span");
+  meta.className = "detail-meta";
+  const langLabel = page.targetLanguage ? getTargetLanguageLabel(page.targetLanguage) : "";
+  meta.textContent = [langLabel, formatDateTime(page.lastUsedAt)].filter(Boolean).join(" · ");
+  top.appendChild(meta);
+  panel.appendChild(top);
 
-  // Two-column detail grid: Stage breakdown + Model breakdown on this page
-  const grid = document.createElement("div");
-  grid.className = "detail-grid";
+  // Compact stats strip for the active view of this page
+  const eff = getEffectivePageCounters(page, selectedModelFilter);
+  const stats = document.createElement("div");
+  stats.className = "detail-stats";
 
-  // Box 1: Stage breakdown
-  const stageBox = document.createElement("div");
-  stageBox.className = "detail-box";
-  const stageTitle = document.createElement("h3");
-  stageTitle.className = "detail-box-title";
-  stageTitle.textContent = "阶段消耗拆分（整页汇总）";
-  stageBox.appendChild(stageTitle);
+  const cacheRate = computeCacheHitRate(eff.counters.inputTokens, eff.counters.cachedInputTokens);
+  stats.append(
+    createStatItem(t("usageMetricInput"), formatExactTokens(eff.counters.inputTokens)),
+    createStatItem(
+      t("usageMetricOutput"),
+      formatExactTokens(eff.counters.outputTokens),
+      eff.counters.reasoningTokens > 0
+        ? t("usageInclReasoning", formatExactTokens(eff.counters.reasoningTokens))
+        : undefined
+    ),
+    createStatItem(
+      t("usageMetricCacheHit"),
+      eff.counters.cachedInputTokens > 0 ? formatExactTokens(eff.counters.cachedInputTokens) : "0",
+      eff.counters.cachedInputTokens > 0 ? formatPercent(cacheRate) : undefined
+    ),
+    createStatItem(
+      t("usageMetricRequests"),
+      formatExactTokens(eff.counters.requestCount),
+      eff.contextRequests > 0
+        ? t("usageRequestSplit", [eff.contextRequests, eff.translationRequests])
+        : undefined
+    )
+  );
+  panel.appendChild(stats);
 
-  const ctx = page.stages.context;
-  const trn = page.stages.translation;
-  const stageSum = Math.max(1, ctx.totalTokens + trn.totalTokens);
-  const ctxPct = (ctx.totalTokens / stageSum) * 100;
-  const trnPct = (trn.totalTokens / stageSum) * 100;
-
-  const stageBar = document.createElement("div");
-  stageBar.className = "stage-bar";
-  if (ctxPct > 0) {
-    const s1 = document.createElement("div");
-    s1.className = "stage-bar-context";
-    s1.style.width = `${ctxPct}%`;
-    stageBar.appendChild(s1);
-  }
-  if (trnPct > 0) {
-    const s2 = document.createElement("div");
-    s2.className = "stage-bar-translation";
-    s2.style.width = `${trnPct}%`;
-    stageBar.appendChild(s2);
-  }
-  stageBox.appendChild(stageBar);
-
-  const stageLegend = document.createElement("div");
-  stageLegend.className = "stage-legend";
-  const l1 = document.createElement("span");
-  l1.className = "legend-item";
-  const d1 = document.createElement("i");
-  d1.className = "dot dot-context";
-  l1.append(d1, document.createTextNode(`上下文分析 ${formatPercent(ctxPct)}`));
-  const l2 = document.createElement("span");
-  l2.className = "legend-item";
-  const d2 = document.createElement("i");
-  d2.className = "dot dot-translation";
-  l2.append(d2, document.createTextNode(`正文翻译 ${formatPercent(trnPct)}`));
-  stageLegend.append(l1, l2);
-  stageBox.appendChild(stageLegend);
-
-  const stageTable = document.createElement("table");
-  stageTable.className = "mini-table";
-  const stageThead = document.createElement("thead");
-  stageThead.innerHTML =
-    '<tr><th>阶段</th><th class="num">请求</th><th class="num">输入 (缓存)</th><th class="num">输出</th><th class="num">总计</th></tr>';
-  stageTable.appendChild(stageThead);
-
-  const stageTbody = document.createElement("tbody");
-  const stageRows: Array<{ label: string; data: TokenCounterSet }> = [
-    { label: "上下文分析与检索", data: ctx },
-    { label: "正文批次翻译", data: trn }
-  ];
-  for (const sr of stageRows) {
-    const row = document.createElement("tr");
-    const c1 = document.createElement("td");
-    c1.textContent = sr.label;
-    const c2 = document.createElement("td");
-    c2.className = "num";
-    c2.textContent = formatExactTokens(sr.data.requestCount);
-    const c3 = document.createElement("td");
-    c3.className = "num";
-    const rRate = computeCacheHitRate(sr.data.inputTokens, sr.data.cachedInputTokens);
-    c3.textContent =
-      sr.data.cachedInputTokens > 0
-        ? `${formatExactTokens(sr.data.inputTokens)} (${formatPercent(rRate)})`
-        : formatExactTokens(sr.data.inputTokens);
-    const c4 = document.createElement("td");
-    c4.className = "num";
-    c4.textContent = formatExactTokens(sr.data.outputTokens);
-    const c5 = document.createElement("td");
-    c5.className = "num";
-    const b = document.createElement("strong");
-    b.textContent = formatExactTokens(sr.data.totalTokens);
-    c5.appendChild(b);
-    row.append(c1, c2, c3, c4, c5);
-    stageTbody.appendChild(row);
-  }
-  stageTable.appendChild(stageTbody);
-  stageBox.appendChild(stageTable);
-  grid.appendChild(stageBox);
-
-  // Box 2: Per-model breakdown on this page
-  const modelBox = document.createElement("div");
-  modelBox.className = "detail-box";
-  const modelTitle = document.createElement("h3");
-  modelTitle.className = "detail-box-title";
-  modelTitle.textContent = "该网页按模型消耗明细";
-  modelBox.appendChild(modelTitle);
-
+  // Per-model breakdown only when multiple models were used on this page
   const pageModels: ModelTokenUsage[] = Object.values(page.byModel).sort(
     (a, b) => b.totalTokens - a.totalTokens
   );
-  const modelTable = document.createElement("table");
-  modelTable.className = "mini-table";
-  const modelThead = document.createElement("thead");
-  modelThead.innerHTML =
-    '<tr><th>模型</th><th class="num">请求</th><th class="num">输入 (缓存)</th><th class="num">输出</th><th class="num">总计</th></tr>';
-  modelTable.appendChild(modelThead);
+  if (pageModels.length > 1) {
+    const block = document.createElement("div");
+    block.className = "detail-block";
 
-  const modelTbody = document.createElement("tbody");
-  for (const pm of pageModels) {
-    const row = document.createElement("tr");
-    const c1 = document.createElement("td");
-    c1.textContent = pm.modelName || pm.modelId;
-    c1.title = pm.modelId;
+    const heading = document.createElement("h3");
+    heading.className = "detail-block-title";
+    heading.textContent = t("usageModelBreakdown");
+    block.appendChild(heading);
 
-    const c2 = document.createElement("td");
-    c2.className = "num";
-    c2.title = `上下文 ${pm.contextRequests} / 翻译 ${pm.translationRequests}`;
-    c2.textContent = formatExactTokens(pm.requestCount);
+    const wrap = document.createElement("div");
+    wrap.className = "detail-table-wrap";
+    const table = document.createElement("table");
+    table.className = "detail-table";
 
-    const c3 = document.createElement("td");
-    c3.className = "num";
-    const mRate = computeCacheHitRate(pm.inputTokens, pm.cachedInputTokens);
-    c3.textContent =
-      pm.cachedInputTokens > 0
-        ? `${formatExactTokens(pm.inputTokens)} (${formatPercent(mRate)})`
-        : formatExactTokens(pm.inputTokens);
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const headers: Array<[string, boolean]> = [
+      [t("usageColModel"), false],
+      [t("usageMetricInput"), true],
+      [t("usageMetricOutput"), true],
+      [t("usageMetricTotal"), true]
+    ];
+    for (const [label, isNum] of headers) {
+      const th = document.createElement("th");
+      if (isNum) th.className = "num";
+      th.textContent = label;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
 
-    const c4 = document.createElement("td");
-    c4.className = "num";
-    c4.textContent = formatExactTokens(pm.outputTokens);
+    const tbody = document.createElement("tbody");
+    for (const pm of pageModels) {
+      const row = document.createElement("tr");
+      const c1 = document.createElement("td");
+      c1.textContent = pm.modelName || pm.modelId;
+      c1.title = pm.modelId;
 
-    const c5 = document.createElement("td");
-    c5.className = "num";
-    const b = document.createElement("strong");
-    b.textContent = formatExactTokens(pm.totalTokens);
-    c5.appendChild(b);
+      const c2 = document.createElement("td");
+      c2.className = "num";
+      c2.textContent = formatExactTokens(pm.inputTokens);
 
-    row.append(c1, c2, c3, c4, c5);
-    modelTbody.appendChild(row);
+      const c3 = document.createElement("td");
+      c3.className = "num";
+      c3.textContent = formatExactTokens(pm.outputTokens);
+
+      const c4 = document.createElement("td");
+      c4.className = "num";
+      const strong = document.createElement("strong");
+      strong.textContent = formatExactTokens(pm.totalTokens);
+      c4.appendChild(strong);
+
+      row.append(c1, c2, c3, c4);
+      tbody.appendChild(row);
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    block.appendChild(wrap);
+    panel.appendChild(block);
   }
-  modelTable.appendChild(modelTbody);
-  modelBox.appendChild(modelTable);
-  grid.appendChild(modelBox);
-  panel.appendChild(grid);
 
-  // Box 3: Recent sessions on this page (if any)
+  // Recent translation sessions
   const sessions = selectedModelFilter
     ? page.recentSessions.filter((s) => s.modelId === selectedModelFilter)
     : page.recentSessions;
   if (sessions.length > 0) {
-    const sessBox = document.createElement("div");
-    sessBox.className = "detail-box";
-    const sessTitle = document.createElement("h3");
-    sessTitle.className = "detail-box-title";
-    sessTitle.textContent = `最近翻译会话（最近 ${sessions.length} 次）`;
-    sessBox.appendChild(sessTitle);
+    const block = document.createElement("div");
+    block.className = "detail-block";
 
-    const sessTable = document.createElement("table");
-    sessTable.className = "mini-table";
-    const sessThead = document.createElement("thead");
-    sessThead.innerHTML =
-      '<tr><th>时间</th><th>模型</th><th>语言</th><th class="num">请求 (上/译)</th><th class="num">输入 (缓存命中)</th><th class="num">输出</th><th class="num">总计</th></tr>';
-    sessTable.appendChild(sessThead);
+    const heading = document.createElement("h3");
+    heading.className = "detail-block-title";
+    heading.textContent = t("usageRecentSessions");
+    block.appendChild(heading);
 
-    const sessTbody = document.createElement("tbody");
+    const wrap = document.createElement("div");
+    wrap.className = "detail-table-wrap";
+    const table = document.createElement("table");
+    table.className = "detail-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const headers: Array<[string, boolean]> = [
+      [t("usageColTime"), false],
+      [t("usageColModel"), false],
+      [t("usageColInputOutput"), true],
+      [t("usageMetricTotal"), true]
+    ];
+    for (const [label, isNum] of headers) {
+      const th = document.createElement("th");
+      if (isNum) th.className = "num";
+      th.textContent = label;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
     for (const s of sessions) {
       const row = document.createElement("tr");
+
       const cTime = document.createElement("td");
       cTime.textContent = formatDateTime(s.lastUsedAt || s.startedAt);
 
       const cModel = document.createElement("td");
       cModel.textContent = s.modelName || s.modelId;
 
-      const cLang = document.createElement("td");
-      cLang.textContent = s.targetLanguage ? getTargetLanguage(s.targetLanguage).menuLabel : "—";
-
-      const cReq = document.createElement("td");
-      cReq.className = "num";
-      cReq.textContent = `${s.requestCount} (${s.contextRequests}/${s.translationRequests})`;
-
-      const cIn = document.createElement("td");
-      cIn.className = "num";
-      const sRate = computeCacheHitRate(s.inputTokens, s.cachedInputTokens);
-      cIn.textContent =
-        s.cachedInputTokens > 0
-          ? `${formatExactTokens(s.inputTokens)} (${formatExactTokens(s.cachedInputTokens)} · ${formatPercent(sRate)})`
-          : formatExactTokens(s.inputTokens);
-
-      const cOut = document.createElement("td");
-      cOut.className = "num";
-      cOut.textContent =
-        s.reasoningTokens > 0
-          ? `${formatExactTokens(s.outputTokens)} (思考 ${formatCompactTokens(s.reasoningTokens)})`
-          : formatExactTokens(s.outputTokens);
+      const cIo = document.createElement("td");
+      cIo.className = "num";
+      cIo.textContent = `${formatExactTokens(s.inputTokens)} / ${formatExactTokens(s.outputTokens)}`;
+      if (s.cachedInputTokens > 0) {
+        const rate = computeCacheHitRate(s.inputTokens, s.cachedInputTokens);
+        cIo.title = t("usageCacheHitDetail", [
+          formatExactTokens(s.cachedInputTokens),
+          formatPercent(rate)
+        ]);
+      }
 
       const cTot = document.createElement("td");
       cTot.className = "num";
-      const b = document.createElement("strong");
-      b.textContent = formatExactTokens(s.totalTokens);
-      cTot.appendChild(b);
+      const strong = document.createElement("strong");
+      strong.textContent = formatExactTokens(s.totalTokens);
+      cTot.appendChild(strong);
 
-      row.append(cTime, cModel, cLang, cReq, cIn, cOut, cTot);
-      sessTbody.appendChild(row);
+      row.append(cTime, cModel, cIo, cTot);
+      tbody.appendChild(row);
     }
-    sessTable.appendChild(sessTbody);
-    sessBox.appendChild(sessTable);
-    panel.appendChild(sessBox);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    block.appendChild(wrap);
+    panel.appendChild(block);
   }
 
   detailTd.appendChild(panel);
@@ -644,9 +518,6 @@ function renderPagesSection(store: TokenUsageStore): void {
 
   const filtered = allPages.filter((page) => {
     if (selectedModelFilter && !page.byModel[selectedModelFilter]) {
-      return false;
-    }
-    if (selectedHostFilter && page.hostname !== selectedHostFilter) {
       return false;
     }
     if (q) {
@@ -668,204 +539,139 @@ function renderPagesSection(store: TokenUsageStore): void {
     switch (currentSort) {
       case "total":
         return eb.counters.totalTokens - ea.counters.totalTokens || eb.lastUsedAt - ea.lastUsedAt;
-      case "input":
-        return eb.counters.inputTokens - ea.counters.inputTokens || eb.lastUsedAt - ea.lastUsedAt;
-      case "output":
-        return eb.counters.outputTokens - ea.counters.outputTokens || eb.lastUsedAt - ea.lastUsedAt;
       case "cache-rate": {
         const ra = computeCacheHitRate(ea.counters.inputTokens, ea.counters.cachedInputTokens);
         const rb = computeCacheHitRate(eb.counters.inputTokens, eb.counters.cachedInputTokens);
         return rb - ra || eb.counters.cachedInputTokens - ea.counters.cachedInputTokens;
       }
-      case "requests":
-        return eb.counters.requestCount - ea.counters.requestCount || eb.lastUsedAt - ea.lastUsedAt;
       case "recent":
       default:
         return eb.lastUsedAt - ea.lastUsedAt;
     }
   });
 
-  const hasFilter = Boolean(selectedModelFilter || selectedHostFilter || q);
+  const hasFilter = Boolean(selectedModelFilter || q);
   btnResetFiltersEl.hidden = !hasFilter;
-  pagesCountBadgeEl.textContent = hasFilter
-    ? `显示 ${filtered.length} / ${allPages.length} 个网页`
-    : `${allPages.length} 个网页`;
-
-  const selectedModel = selectedModelFilter ? store.byModel[selectedModelFilter] : undefined;
-  if (selectedModel) {
-    activeFilterBannerEl.hidden = false;
-    activeFilterBannerEl.textContent = "";
-    const msg = document.createElement("span");
-    msg.textContent = `当前仅统计模型「${selectedModel.modelName || selectedModel.modelId}」在各网页的 Token 消耗`;
-    const clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "btn btn-secondary btn-sm";
-    clearBtn.textContent = "查看全部模型";
-    clearBtn.addEventListener("click", () => {
-      selectedModelFilter = "";
-      filterModelEl.value = "";
-      renderModelsTable(currentStore);
-      renderPagesSection(currentStore);
-    });
-    activeFilterBannerEl.append(msg, clearBtn);
-  } else {
-    activeFilterBannerEl.hidden = true;
-  }
+  pagesCountEl.textContent = hasFilter
+    ? `${filtered.length} / ${allPages.length}`
+    : allPages.length === 1
+      ? t("usagePageCountOne")
+      : t("usagePageCountMany", allPages.length);
 
   pagesTbodyEl.textContent = "";
   if (filtered.length === 0) {
-    pagesEmptyEl.hidden = false;
-    pagesEmptyEl.textContent =
-      allPages.length === 0
-        ? "暂无网页 Token 消耗记录。右键翻译任意网页后，将在此展示每个网页的详细消耗。"
-        : "没有匹配当前筛选条件的网页记录。";
+    pagesFilteredEmptyEl.hidden = false;
     pagesTableWrapEl.hidden = true;
     return;
   }
 
-  pagesEmptyEl.hidden = true;
+  pagesFilteredEmptyEl.hidden = true;
   pagesTableWrapEl.hidden = false;
 
-  for (const page of filtered) {
+  filtered.forEach((page, index) => {
     const eff = getEffectivePageCounters(page, selectedModelFilter);
     const isExpanded = expandedRouteKeys.has(page.routeKey);
+    const detailRowId = `page-detail-${index}`;
 
     const tr = document.createElement("tr");
-    tr.className = isExpanded ? "page-summary-row expanded" : "page-summary-row";
+    tr.className = isExpanded ? "page-summary-row is-expanded" : "page-summary-row";
 
-    const toggleExpand = () => {
+    const toggleExpand = (restoreFocus: boolean) => {
       if (expandedRouteKeys.has(page.routeKey)) {
         expandedRouteKeys.delete(page.routeKey);
       } else {
         expandedRouteKeys.add(page.routeKey);
       }
       renderPagesSection(currentStore);
+      if (restoreFocus) {
+        const nextBtn = pagesTbodyEl.querySelector<HTMLButtonElement>(
+          `button.page-expand-btn[aria-controls="${detailRowId}"]`
+        );
+        nextBtn?.focus();
+      }
     };
-    tr.addEventListener("click", (ev) => {
-      const target = ev.target as HTMLElement | null;
-      if (target?.closest("a")) return;
-      toggleExpand();
-    });
 
-    // Col 1: Webpage title + link
+    tr.addEventListener("click", () => toggleExpand(false));
+
+    // Col 1: Page title + hostname (native button for keyboard accessibility)
     const tdPage = document.createElement("td");
-    const pageCell = document.createElement("div");
-    pageCell.className = "page-cell";
-
     const expandBtn = document.createElement("button");
     expandBtn.type = "button";
-    expandBtn.className = "expand-btn";
+    expandBtn.className = "page-expand-btn";
     expandBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
-    expandBtn.title = isExpanded ? "收起明细" : "展开查看阶段、模型与会话明细";
-    expandBtn.textContent = isExpanded ? "▾" : "▸";
+    expandBtn.setAttribute("aria-controls", detailRowId);
     expandBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      toggleExpand();
+      toggleExpand(ev.detail === 0);
     });
 
-    const pageInfo = document.createElement("div");
-    pageInfo.className = "page-info";
+    const pageMeta = document.createElement("span");
+    pageMeta.className = "page-meta";
 
-    const titleEl = document.createElement("div");
-    titleEl.className = "page-title";
+    const titleEl = document.createElement("span");
+    titleEl.className = "page-title-text";
     titleEl.textContent = page.title || page.hostname || page.routeKey;
     titleEl.title = page.title || page.url;
-    pageInfo.appendChild(titleEl);
 
-    const urlLine = document.createElement("div");
-    urlLine.className = "page-url-line";
-    if (isSafeHttpUrl(page.url)) {
-      const a = document.createElement("a");
-      a.className = "page-link";
-      a.href = page.url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.title = page.url;
-      a.textContent = page.url.replace(/^https?:\/\//i, "");
-      urlLine.appendChild(a);
-    } else {
-      const span = document.createElement("span");
-      span.className = "page-link";
-      span.textContent = page.url;
-      urlLine.appendChild(span);
-    }
-    if (page.targetLanguage) {
-      const langPill = document.createElement("span");
-      langPill.className = "lang-pill";
-      langPill.textContent = getTargetLanguage(page.targetLanguage).menuLabel;
-      urlLine.appendChild(langPill);
-    }
-    pageInfo.appendChild(urlLine);
+    const hostEl = document.createElement("span");
+    hostEl.className = "page-host-text";
+    hostEl.textContent = page.hostname || page.url;
 
-    pageCell.append(expandBtn, pageInfo);
-    tdPage.appendChild(pageCell);
+    pageMeta.append(titleEl, hostEl);
+    expandBtn.append(createChevronSvg(), pageMeta);
+    tdPage.appendChild(expandBtn);
     tr.appendChild(tdPage);
 
-    // Col 2: Models used on this page
-    const tdModels = document.createElement("td");
-    const pills = document.createElement("div");
-    pills.className = "model-pills";
-    const modelsOnPage = Object.values(page.byModel).sort(
-      (a, b) => b.totalTokens - a.totalTokens
-    );
-    for (const m of modelsOnPage) {
-      const pill = document.createElement("span");
-      pill.className = "model-pill";
-      pill.textContent = m.modelName || m.modelId;
-      pill.title = `${m.modelId}: ${formatExactTokens(m.totalTokens)} tokens`;
-      pills.appendChild(pill);
+    // Col 2: Primary model (+N if multiple)
+    const tdModel = document.createElement("td");
+    const modelsOnPage = Object.values(page.byModel).sort((a, b) => b.totalTokens - a.totalTokens);
+    const modelWrap = document.createElement("div");
+    modelWrap.className = "page-model-cell";
+
+    const primaryModel = selectedModelFilter
+      ? page.byModel[selectedModelFilter] ?? modelsOnPage[0]
+      : modelsOnPage[0];
+    const primaryName = document.createElement("span");
+    primaryName.className = "page-model-name";
+    primaryName.textContent = primaryModel ? primaryModel.modelName || primaryModel.modelId : "—";
+    if (primaryModel) {
+      primaryName.title = primaryModel.modelId;
     }
-    tdModels.appendChild(pills);
-    tr.appendChild(tdModels);
+    modelWrap.appendChild(primaryName);
 
-    // Col 3: Input / Cached
-    const tdInput = document.createElement("td");
-    tdInput.className = "num";
-    tdInput.append(document.createTextNode(formatExactTokens(eff.counters.inputTokens)));
-    const rate = computeCacheHitRate(eff.counters.inputTokens, eff.counters.cachedInputTokens);
-    const inSub = document.createElement("span");
-    inSub.className = eff.counters.cachedInputTokens > 0 ? "cell-sub cache-text" : "cell-sub";
-    inSub.textContent =
-      eff.counters.cachedInputTokens > 0
-        ? `缓存 ${formatCompactTokens(eff.counters.cachedInputTokens)} (${formatPercent(rate)})`
-        : "缓存 0";
-    tdInput.appendChild(inSub);
-    tr.appendChild(tdInput);
-
-    // Col 4: Output
-    const tdOutput = document.createElement("td");
-    tdOutput.className = "num";
-    tdOutput.append(document.createTextNode(formatExactTokens(eff.counters.outputTokens)));
-    if (eff.counters.reasoningTokens > 0) {
-      const rSub = document.createElement("span");
-      rSub.className = "cell-sub";
-      rSub.textContent = `思考 ${formatCompactTokens(eff.counters.reasoningTokens)}`;
-      tdOutput.appendChild(rSub);
+    if (!selectedModelFilter && modelsOnPage.length > 1) {
+      const moreTag = document.createElement("span");
+      moreTag.className = "ui-tag";
+      moreTag.textContent = `+${modelsOnPage.length - 1}`;
+      modelWrap.appendChild(moreTag);
     }
-    tr.appendChild(tdOutput);
+    tdModel.appendChild(modelWrap);
+    tr.appendChild(tdModel);
 
-    // Col 5: Total + stacked bar
+    // Col 3: Total tokens
     const tdTotal = document.createElement("td");
     tdTotal.className = "num";
     const strong = document.createElement("strong");
     strong.textContent = formatExactTokens(eff.counters.totalTokens);
     tdTotal.appendChild(strong);
-    tdTotal.appendChild(createStackedBar(eff.counters));
     tr.appendChild(tdTotal);
 
-    // Col 6: Requests
-    const tdReqs = document.createElement("td");
-    tdReqs.className = "num";
-    tdReqs.append(document.createTextNode(formatExactTokens(eff.counters.requestCount)));
-    const reqSub = document.createElement("span");
-    reqSub.className = "cell-sub";
-    reqSub.textContent = `上 ${eff.contextRequests} / 译 ${eff.translationRequests}`;
-    tdReqs.appendChild(reqSub);
-    tr.appendChild(tdReqs);
+    // Col 4: Cache hit rate
+    const tdCache = document.createElement("td");
+    tdCache.className = "num";
+    if (eff.counters.cachedInputTokens > 0) {
+      const rate = computeCacheHitRate(eff.counters.inputTokens, eff.counters.cachedInputTokens);
+      tdCache.textContent = formatPercent(rate);
+      tdCache.title = `${formatExactTokens(eff.counters.cachedInputTokens)} / ${formatExactTokens(eff.counters.inputTokens)}`;
+    } else {
+      tdCache.textContent = "—";
+      tdCache.classList.add("muted-value");
+    }
+    tr.appendChild(tdCache);
 
-    // Col 7: Last translated
+    // Col 5: Relative last used time
     const tdTime = document.createElement("td");
-    tdTime.className = "num";
+    tdTime.className = "num muted-value";
     tdTime.title = formatDateTime(eff.lastUsedAt);
     tdTime.textContent = formatRelativeTime(eff.lastUsedAt);
     tr.appendChild(tdTime);
@@ -873,13 +679,39 @@ function renderPagesSection(store: TokenUsageStore): void {
     pagesTbodyEl.appendChild(tr);
 
     if (isExpanded) {
-      pagesTbodyEl.appendChild(buildExpandedPageDetailRow(page));
+      pagesTbodyEl.appendChild(buildExpandedPageDetailRow(page, detailRowId));
     }
-  }
+  });
+}
+
+function resetFilters(): void {
+  searchQuery = "";
+  selectedModelFilter = "";
+  filterSearchEl.value = "";
+  filterModelEl.value = "";
+  renderModelsTable(currentStore);
+  renderPagesSection(currentStore);
 }
 
 function renderAll(store: TokenUsageStore): void {
   currentStore = store;
+  usageLoadingEl.hidden = true;
+  usageErrorEl.hidden = true;
+
+  const hasData =
+    store.totals.requestCount > 0 ||
+    Object.keys(store.byModel).length > 0 ||
+    Object.keys(store.pages).length > 0;
+
+  usageActionsEl.hidden = !hasData;
+  usageEmptyEl.hidden = hasData;
+  usageContentEl.hidden = !hasData;
+
+  if (!hasData) {
+    expandedRouteKeys.clear();
+    return;
+  }
+
   renderOverview(store);
   populateFilterOptions(store);
   renderModelsTable(store);
@@ -887,8 +719,14 @@ function renderAll(store: TokenUsageStore): void {
 }
 
 async function loadUsage(): Promise<void> {
-  const store = await callBackground<TokenUsageStore>({ type: "GET_TOKEN_USAGE" });
-  renderAll(store);
+  try {
+    const store = await callBackground<TokenUsageStore>({ type: "GET_TOKEN_USAGE" });
+    renderAll(store);
+  } catch (error) {
+    usageLoadingEl.hidden = true;
+    usageErrorEl.textContent = error instanceof Error ? error.message : String(error);
+    usageErrorEl.hidden = false;
+  }
 }
 
 filterSearchEl.addEventListener("input", () => {
@@ -902,26 +740,13 @@ filterModelEl.addEventListener("change", () => {
   renderPagesSection(currentStore);
 });
 
-filterHostEl.addEventListener("change", () => {
-  selectedHostFilter = filterHostEl.value;
-  renderPagesSection(currentStore);
-});
-
 sortPagesEl.addEventListener("change", () => {
   currentSort = sortPagesEl.value as PageSortKey;
   renderPagesSection(currentStore);
 });
 
-btnResetFiltersEl.addEventListener("click", () => {
-  searchQuery = "";
-  selectedModelFilter = "";
-  selectedHostFilter = "";
-  filterSearchEl.value = "";
-  filterModelEl.value = "";
-  filterHostEl.value = "";
-  renderModelsTable(currentStore);
-  renderPagesSection(currentStore);
-});
+btnResetFiltersEl.addEventListener("click", resetFilters);
+btnEmptyResetEl.addEventListener("click", resetFilters);
 
 btnExportJsonEl.addEventListener("click", () => {
   const json = JSON.stringify(currentStore, null, 2);
@@ -940,17 +765,23 @@ btnExportJsonEl.addEventListener("click", () => {
 
 btnClearAllEl.addEventListener("click", () => {
   void (async () => {
-    const confirmed = window.confirm(
-      "确定要清空所有模型与网页的 Token 消耗统计吗？此操作不可撤销。"
-    );
+    const confirmed = await openConfirmDialog(confirmDialogEl, {
+      title: t("usageClearAllTitle"),
+      description: t("usageClearAllDesc"),
+      confirmLabel: t("actionClear"),
+      destructive: true
+    });
     if (!confirmed) return;
     btnClearAllEl.disabled = true;
     try {
       const empty = await callBackground<TokenUsageStore>({ type: "CLEAR_TOKEN_USAGE" });
       expandedRouteKeys.clear();
       renderAll(empty);
+    } catch (error) {
+      usageErrorEl.textContent = error instanceof Error ? error.message : String(error);
+      usageErrorEl.hidden = false;
     } finally {
-      btnClearAllEl.disabled = Object.keys(currentStore.byModel).length === 0;
+      btnClearAllEl.disabled = false;
     }
   })();
 });
@@ -961,4 +792,5 @@ chrome.storage?.onChanged?.addListener((changes, areaName) => {
   }
 });
 
+applyI18nToDocument(document);
 void loadUsage();

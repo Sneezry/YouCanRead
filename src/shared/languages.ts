@@ -1,6 +1,8 @@
+import { getUiLanguage, t, type MessageKey } from "./i18n.js";
+
 export interface TargetLanguage {
   code: string;
-  menuLabel: string;
+  labelKey: MessageKey;
   nativeName: string;
   englishName: string;
   wikiCode: string;
@@ -8,12 +10,12 @@ export interface TargetLanguage {
   searchHint: string;
 }
 
-export const DEFAULT_TARGET_LANGUAGE = "zh-CN";
+export const DEFAULT_TARGET_LANGUAGE = "en";
 
 export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   {
     code: "zh-CN",
-    menuLabel: "简体中文",
+    labelKey: "langZhCN",
     nativeName: "简体中文",
     englishName: "Simplified Chinese",
     wikiCode: "zh",
@@ -22,7 +24,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "zh-TW",
-    menuLabel: "繁體中文",
+    labelKey: "langZhTW",
     nativeName: "繁體中文",
     englishName: "Traditional Chinese",
     wikiCode: "zh",
@@ -31,7 +33,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "en",
-    menuLabel: "英语",
+    labelKey: "langEn",
     nativeName: "English",
     englishName: "English",
     wikiCode: "en",
@@ -40,7 +42,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "ja",
-    menuLabel: "日语",
+    labelKey: "langJa",
     nativeName: "日本語",
     englishName: "Japanese",
     wikiCode: "ja",
@@ -49,7 +51,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "ko",
-    menuLabel: "韩语",
+    labelKey: "langKo",
     nativeName: "한국어",
     englishName: "Korean",
     wikiCode: "ko",
@@ -58,7 +60,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "fr",
-    menuLabel: "法语",
+    labelKey: "langFr",
     nativeName: "Français",
     englishName: "French",
     wikiCode: "fr",
@@ -67,7 +69,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "de",
-    menuLabel: "德语",
+    labelKey: "langDe",
     nativeName: "Deutsch",
     englishName: "German",
     wikiCode: "de",
@@ -76,7 +78,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "es",
-    menuLabel: "西班牙语",
+    labelKey: "langEs",
     nativeName: "Español",
     englishName: "Spanish",
     wikiCode: "es",
@@ -85,7 +87,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "ru",
-    menuLabel: "俄语",
+    labelKey: "langRu",
     nativeName: "Русский",
     englishName: "Russian",
     wikiCode: "ru",
@@ -94,7 +96,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "pt",
-    menuLabel: "葡萄牙语",
+    labelKey: "langPt",
     nativeName: "Português",
     englishName: "Portuguese",
     wikiCode: "pt",
@@ -103,7 +105,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "it",
-    menuLabel: "意大利语",
+    labelKey: "langIt",
     nativeName: "Italiano",
     englishName: "Italian",
     wikiCode: "it",
@@ -112,7 +114,7 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   },
   {
     code: "ar",
-    menuLabel: "阿拉伯语",
+    labelKey: "langAr",
     nativeName: "العربية",
     englishName: "Arabic",
     wikiCode: "ar",
@@ -121,12 +123,56 @@ export const TARGET_LANGUAGES: readonly TargetLanguage[] = [
   }
 ] as const;
 
+export function isSupportedTargetLanguage(code?: string | null): code is string {
+  return typeof code === "string" && TARGET_LANGUAGES.some((lang) => lang.code === code);
+}
+
+export function resolveDefaultTargetLanguage(uiLanguage?: string | null): string {
+  const normalized = (uiLanguage ?? getUiLanguage()).trim().replace(/_/g, "-").toLowerCase();
+  if (normalized === "zh" || normalized.startsWith("zh-")) {
+    if (
+      normalized.includes("-tw") ||
+      normalized.includes("-hk") ||
+      normalized.includes("-mo") ||
+      normalized.includes("-hant")
+    ) {
+      return "zh-TW";
+    }
+    return "zh-CN";
+  }
+
+  const base = normalized.split("-")[0];
+  if (base) {
+    const matched = TARGET_LANGUAGES.find((lang) => lang.code.toLowerCase() === base);
+    if (matched) return matched.code;
+  }
+
+  return DEFAULT_TARGET_LANGUAGE;
+}
+
 export function getTargetLanguage(code?: string | null): TargetLanguage {
   const found = TARGET_LANGUAGES.find((lang) => lang.code === code);
-  return found ?? TARGET_LANGUAGES[0]!;
+  if (found) return found;
+  const fallbackCode = resolveDefaultTargetLanguage();
+  return (
+    TARGET_LANGUAGES.find((lang) => lang.code === fallbackCode) ??
+    TARGET_LANGUAGES.find((lang) => lang.code === DEFAULT_TARGET_LANGUAGE)!
+  );
+}
+
+export function getTargetLanguageLabel(code?: string | null): string {
+  const lang = getTargetLanguage(code);
+  return t(lang.labelKey);
 }
 
 export function formatContextMenuTitle(code?: string | null): string {
-  const lang = getTargetLanguage(code);
-  return `YouCanRead：翻译为${lang.menuLabel}`;
+  return t("contextMenuTitle", getTargetLanguageLabel(code));
+}
+
+export function formatContextMenuViewOriginalTitle(): string {
+  return t("contextMenuViewOriginal");
+}
+
+export function formatContextMenuCancelTitle(): string {
+  return t("contextMenuCancelTranslation");
 }

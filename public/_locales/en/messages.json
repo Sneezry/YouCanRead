@@ -1,0 +1,727 @@
+{
+  "extName": {
+    "message": "YouCanRead"
+  },
+  "extDescription": {
+    "message": "Context-aware LLM web page translator with terminology lookup and native reading experience"
+  },
+  "navMainAria": {
+    "message": "Main navigation"
+  },
+  "navQuickAria": {
+    "message": "Quick actions"
+  },
+  "navSettings": {
+    "message": "Settings"
+  },
+  "navUsage": {
+    "message": "Usage"
+  },
+  "actionCancel": {
+    "message": "Cancel"
+  },
+  "actionConfirm": {
+    "message": "Confirm"
+  },
+  "actionClear": {
+    "message": "Clear"
+  },
+  "actionExport": {
+    "message": "Export"
+  },
+  "actionReset": {
+    "message": "Reset"
+  },
+  "actionRetry": {
+    "message": "Retry"
+  },
+  "actionOpenSettings": {
+    "message": "Open settings"
+  },
+  "actionSignOut": {
+    "message": "Sign out"
+  },
+  "langZhCN": {
+    "message": "Simplified Chinese"
+  },
+  "langZhTW": {
+    "message": "Traditional Chinese"
+  },
+  "langEn": {
+    "message": "English"
+  },
+  "langJa": {
+    "message": "Japanese"
+  },
+  "langKo": {
+    "message": "Korean"
+  },
+  "langFr": {
+    "message": "French"
+  },
+  "langDe": {
+    "message": "German"
+  },
+  "langEs": {
+    "message": "Spanish"
+  },
+  "langRu": {
+    "message": "Russian"
+  },
+  "langPt": {
+    "message": "Portuguese"
+  },
+  "langIt": {
+    "message": "Italian"
+  },
+  "langAr": {
+    "message": "Arabic"
+  },
+  "targetLanguageFallback": {
+    "message": "target language"
+  },
+  "contextMenuTitle": {
+    "message": "YouCanRead: Translate to $LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "English"
+      }
+    }
+  },
+  "contextMenuViewOriginal": {
+    "message": "YouCanRead: View original"
+  },
+  "contextMenuCancelTranslation": {
+    "message": "YouCanRead: Cancel translation"
+  },
+  "optionsPageTitle": {
+    "message": "Settings · YouCanRead"
+  },
+  "optionsHeading": {
+    "message": "Settings"
+  },
+  "optionsSectionAccount": {
+    "message": "Account"
+  },
+  "optionsSectionTranslation": {
+    "message": "Translation"
+  },
+  "optionsSectionData": {
+    "message": "Data"
+  },
+  "optionsAuthChecking": {
+    "message": "Checking sign-in status"
+  },
+  "optionsAuthHint": {
+    "message": "Sign in to translate with Copilot"
+  },
+  "optionsSignInGitHub": {
+    "message": "Sign in with GitHub"
+  },
+  "optionsSigningIn": {
+    "message": "Requesting code…"
+  },
+  "optionsDeviceCodeLabel": {
+    "message": "Device code"
+  },
+  "optionsCopyAndAuthorize": {
+    "message": "Copy & authorize"
+  },
+  "authDeviceStatusPrompt": {
+    "message": "Copy the code and paste it on GitHub to authorize."
+  },
+  "authDeviceStatusCopied": {
+    "message": "Code copied. Waiting for GitHub authorization…"
+  },
+  "authDeviceStatusOpened": {
+    "message": "GitHub opened. Enter the code above to authorize."
+  },
+  "authDeviceCodeExpired": {
+    "message": "Device code expired. Please sign in again."
+  },
+  "authDeviceTimeExpired": {
+    "message": "Expired"
+  },
+  "authDeviceTimeRemaining": {
+    "message": "$TIME$ left",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "1:30"
+      }
+    }
+  },
+  "optionsModelLabel": {
+    "message": "Model"
+  },
+  "optionsModelSignInFirst": {
+    "message": "Sign in first"
+  },
+  "optionsModelNoneAvailable": {
+    "message": "No models available — refresh"
+  },
+  "optionsRefreshModelsAria": {
+    "message": "Refresh models"
+  },
+  "optionsModelsRefreshing": {
+    "message": "Refreshing…"
+  },
+  "optionsModelsUpdatedOne": {
+    "message": "Updated 1 model"
+  },
+  "optionsModelsUpdatedMany": {
+    "message": "Updated $COUNT$ models",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "optionsTargetLanguageLabel": {
+    "message": "Target language"
+  },
+  "optionsContextMenuPrefix": {
+    "message": "Context menu: "
+  },
+  "optionsCacheLabel": {
+    "message": "Translation cache"
+  },
+  "optionsCacheLoading": {
+    "message": "Loading…"
+  },
+  "optionsCacheOff": {
+    "message": "Off"
+  },
+  "optionsCacheDisabled": {
+    "message": "Off"
+  },
+  "optionsCacheRecommended": {
+    "message": "$SIZE$ MB (Recommended)",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "optionsCacheUsed": {
+    "message": "$USED$ / $MAX$ MB used",
+    "placeholders": {
+      "used": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "max": {
+        "content": "$2",
+        "example": "50"
+      }
+    }
+  },
+  "optionsClearCacheTitle": {
+    "message": "Clear translation cache"
+  },
+  "optionsClearCacheDesc": {
+    "message": "After clearing, translating pages again will send new model requests."
+  },
+  "optionsCacheCleared": {
+    "message": "Cache cleared"
+  },
+  "optionsUsageLabel": {
+    "message": "Token usage"
+  },
+  "optionsUsageEmpty": {
+    "message": "No records yet"
+  },
+  "optionsUsageSummaryOne": {
+    "message": "$TOKENS$ total · 1 page",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      }
+    }
+  },
+  "optionsUsageSummaryMany": {
+    "message": "$TOKENS$ total · $PAGES$ pages",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12.5K"
+      },
+      "pages": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "optionsViewUsageDetail": {
+    "message": "View details"
+  },
+  "popupLoading": {
+    "message": "Loading…"
+  },
+  "popupLocalFile": {
+    "message": "Local file"
+  },
+  "popupUnauthTitle": {
+    "message": "Not signed in to GitHub"
+  },
+  "popupUnauthMessage": {
+    "message": "Sign in to translate this page"
+  },
+  "popupSignInButton": {
+    "message": "Sign in"
+  },
+  "popupUnsupportedTitle": {
+    "message": "This page cannot be translated"
+  },
+  "popupIdleTitle": {
+    "message": "Not translated"
+  },
+  "popupTranslateTo": {
+    "message": "Translate to $LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "English"
+      }
+    }
+  },
+  "popupTranslatingTitle": {
+    "message": "Translating"
+  },
+  "popupCancelButton": {
+    "message": "Cancel"
+  },
+  "popupDoneTitle": {
+    "message": "Translated to $LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "English"
+      }
+    }
+  },
+  "popupRestoreButton": {
+    "message": "Show original"
+  },
+  "popupWarningTitle": {
+    "message": "Partially translated"
+  },
+  "popupRetranslateButton": {
+    "message": "Translate again"
+  },
+  "popupErrorTitle": {
+    "message": "Translation failed"
+  },
+  "usagePageTitle": {
+    "message": "Usage · YouCanRead"
+  },
+  "usageHeading": {
+    "message": "Usage"
+  },
+  "usageLoadingAria": {
+    "message": "Loading usage data"
+  },
+  "usageEmptyTitle": {
+    "message": "No usage records yet"
+  },
+  "usageEmptyDesc": {
+    "message": "Right-click to translate any page and token usage by model and page will appear here."
+  },
+  "usageOverviewAria": {
+    "message": "Overview"
+  },
+  "usageMetricTotalTokens": {
+    "message": "Total tokens"
+  },
+  "usageMetricInput": {
+    "message": "Input"
+  },
+  "usageMetricOutput": {
+    "message": "Output"
+  },
+  "usageMetricCacheHit": {
+    "message": "Cache hit"
+  },
+  "usageMetricRequests": {
+    "message": "Requests"
+  },
+  "usageMetricTotal": {
+    "message": "Total"
+  },
+  "usageSectionModels": {
+    "message": "By model"
+  },
+  "usageModelsTableAria": {
+    "message": "Usage by model"
+  },
+  "usageColModel": {
+    "message": "Model"
+  },
+  "usageColPage": {
+    "message": "Page"
+  },
+  "usageColLastUsed": {
+    "message": "Last used"
+  },
+  "usageColTime": {
+    "message": "Time"
+  },
+  "usageColInputOutput": {
+    "message": "Input / Output"
+  },
+  "usageSectionPages": {
+    "message": "By page"
+  },
+  "usagePagesTableAria": {
+    "message": "Usage by page"
+  },
+  "usageSearchPlaceholder": {
+    "message": "Search title, URL, or model"
+  },
+  "usageSearchAria": {
+    "message": "Search pages or models"
+  },
+  "usageFilterModelAria": {
+    "message": "Filter by model"
+  },
+  "usageFilterAllModels": {
+    "message": "All models"
+  },
+  "usageSortAria": {
+    "message": "Sort pages"
+  },
+  "usageSortRecent": {
+    "message": "Most recent"
+  },
+  "usageSortTotal": {
+    "message": "Most tokens"
+  },
+  "usageSortCacheRate": {
+    "message": "Cache hit rate"
+  },
+  "usageFilteredEmpty": {
+    "message": "No matching pages"
+  },
+  "usageClearFilters": {
+    "message": "Clear filters"
+  },
+  "usagePageCountOne": {
+    "message": "1 page"
+  },
+  "usagePageCountMany": {
+    "message": "$COUNT$ pages",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "usageKpiTotalTitleOne": {
+    "message": "$TOKENS$ tokens · 1 request",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "1,200"
+      }
+    }
+  },
+  "usageKpiTotalTitleMany": {
+    "message": "$TOKENS$ tokens · $REQUESTS$ requests",
+    "placeholders": {
+      "tokens": {
+        "content": "$1",
+        "example": "12,500"
+      },
+      "requests": {
+        "content": "$2",
+        "example": "8"
+      }
+    }
+  },
+  "usageTokensWithReasoning": {
+    "message": "$OUTPUT$ tokens (incl. $REASONING$ reasoning)",
+    "placeholders": {
+      "output": {
+        "content": "$1",
+        "example": "2,400"
+      },
+      "reasoning": {
+        "content": "$2",
+        "example": "600"
+      }
+    }
+  },
+  "usageInclReasoning": {
+    "message": "Incl. $REASONING$ reasoning",
+    "placeholders": {
+      "reasoning": {
+        "content": "$1",
+        "example": "600"
+      }
+    }
+  },
+  "usageCacheHitRatio": {
+    "message": "Cache hit $CACHED$ / $INPUT$",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "input": {
+        "content": "$2",
+        "example": "10,000"
+      }
+    }
+  },
+  "usageCacheHitDetail": {
+    "message": "Cache hit $CACHED$ ($RATE$)",
+    "placeholders": {
+      "cached": {
+        "content": "$1",
+        "example": "8,000"
+      },
+      "rate": {
+        "content": "$2",
+        "example": "80%"
+      }
+    }
+  },
+  "usageRequestSplit": {
+    "message": "Context $CONTEXT$ · Translation $TRANSLATION$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "2"
+      },
+      "translation": {
+        "content": "$2",
+        "example": "6"
+      }
+    }
+  },
+  "usageModelBreakdown": {
+    "message": "Models used"
+  },
+  "usageRecentSessions": {
+    "message": "Recent runs"
+  },
+  "usageClearAllTitle": {
+    "message": "Clear usage history"
+  },
+  "usageClearAllDesc": {
+    "message": "This permanently deletes all historical token statistics across models and pages."
+  },
+  "timeJustNow": {
+    "message": "Just now"
+  },
+  "timeMinuteAgo": {
+    "message": "1 min ago"
+  },
+  "timeMinutesAgo": {
+    "message": "$COUNT$ mins ago",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "timeHourAgo": {
+    "message": "1 hr ago"
+  },
+  "timeHoursAgo": {
+    "message": "$COUNT$ hrs ago",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "timeDayAgo": {
+    "message": "1 day ago"
+  },
+  "timeDaysAgo": {
+    "message": "$COUNT$ days ago",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "progressAnalyzingPage": {
+    "message": "Understanding page content"
+  },
+  "progressAnalyzingNewPage": {
+    "message": "Understanding new page content"
+  },
+  "progressCheckingTerms": {
+    "message": "Verifying terminology"
+  },
+  "progressRefiningStyle": {
+    "message": "Aligning translation style"
+  },
+  "progressTranslatingTo": {
+    "message": "Translating to $LANGUAGE$",
+    "placeholders": {
+      "language": {
+        "content": "$1",
+        "example": "English"
+      }
+    }
+  },
+  "progressTranslatingMore": {
+    "message": "Translating more content"
+  },
+  "progressTranslatingDynamic": {
+    "message": "Translating new content"
+  },
+  "statusNoTranslationNeeded": {
+    "message": "No translation needed for this page"
+  },
+  "statusScrollForMore": {
+    "message": "Scroll down to translate the rest automatically"
+  },
+  "statusPartialFailure": {
+    "message": "Some content could not be translated"
+  },
+  "statusPartialDynamicFailure": {
+    "message": "Some new content could not be translated"
+  },
+  "statusDynamicPaused": {
+    "message": "Auto-translation paused for new content"
+  },
+  "errorLoginRequired": {
+    "message": "Please sign in to your GitHub account in extension settings first"
+  },
+  "errorSignInFirst": {
+    "message": "Please sign in to your GitHub account first"
+  },
+  "errorModelRequired": {
+    "message": "Please select an available language model in extension settings first"
+  },
+  "errorUnsupportedPage": {
+    "message": "This page cannot be translated"
+  },
+  "errorExtensionReloaded": {
+    "message": "Extension updated or reloaded. Please refresh this page and try again."
+  },
+  "errorBackgroundDisconnected": {
+    "message": "Background service disconnected, attempting to reconnect"
+  },
+  "errorBackgroundTimeout": {
+    "message": "Background service did not respond. Please reload the extension or refresh the page and try again."
+  },
+  "errorBackgroundUnavailable": {
+    "message": "Unable to connect to the extension background service"
+  },
+  "errorTranslationRequestFailed": {
+    "message": "Translation request failed"
+  },
+  "errorGitHubLoginRequestFailed": {
+    "message": "Failed to start GitHub sign-in (HTTP $STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorGitHubInvalidDeviceResponse": {
+    "message": "GitHub returned invalid device authorization data"
+  },
+  "errorGitHubPollFailed": {
+    "message": "Failed to check GitHub authorization status (HTTP $STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorDeviceCodeExpired": {
+    "message": "Device authorization code expired. Please sign in with GitHub again."
+  },
+  "errorGitHubAuthCancelled": {
+    "message": "GitHub authorization was cancelled."
+  },
+  "errorGitHubAuthFailed": {
+    "message": "GitHub authorization failed: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "access_denied"
+      }
+    }
+  },
+  "errorUnknown": {
+    "message": "Unknown error"
+  },
+  "errorGitHubAuthTimeout": {
+    "message": "Timed out waiting for GitHub authorization. Please try again."
+  },
+  "errorGitHubUserFetchFailed": {
+    "message": "Failed to fetch GitHub user info (HTTP $STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "errorGitHubUsernameMissing": {
+    "message": "Unable to read GitHub username"
+  },
+  "errorCopilotAccessDenied": {
+    "message": "This GitHub account cannot access the Copilot model API (token exchange HTTP $STATUS$). Please verify your GitHub Copilot subscription and sign in again.",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "403"
+      }
+    }
+  },
+  "errorFetchCopilotModelsFailed": {
+    "message": "Failed to fetch Copilot model list (HTTP $STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorFetchGitHubModelsFailed": {
+    "message": "Failed to fetch GitHub Models list (HTTP $STATUS$)",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "500"
+      }
+    }
+  },
+  "errorLlmRequestFailed": {
+    "message": "Model request failed (HTTP $STATUS$): $DETAIL$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "429"
+      },
+      "detail": {
+        "content": "$2",
+        "example": "Too Many Requests"
+      }
+    }
+  },
+  "errorLlmMaxRetries": {
+    "message": "Model request exceeded maximum retries"
+  },
+  "errorInvalidTranslationJson": {
+    "message": "Model returned invalid JSON translation output"
+  }
+}

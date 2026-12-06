@@ -31,6 +31,12 @@ interface HighlightRegistryLike {
 
 const DONE_FLASH_MS = 420;
 const COMPLETE_TEARDOWN_MS = 560;
+const RADAR_SWEEP_MS = 1950;
+const RADAR_PAUSE_MS = 320;
+const RADAR_CYCLE_MS = RADAR_SWEEP_MS + RADAR_PAUSE_MS;
+const RADAR_LEAD_PX = 28;
+const STAGE_CROSSFADE_MS = 220;
+const MAX_TERM_HIGHLIGHT_RECTS = 64;
 const MAX_FONT_METRICS_CACHE = 256;
 const HIGHLIGHT_NAMES = [
   "ycr-analyzing",
@@ -38,6 +44,84 @@ const HIGHLIGHT_NAMES = [
   "ycr-translating",
   "ycr-failed"
 ] as const;
+
+export interface TermMatchSpan {
+  start: number;
+  end: number;
+  term: string;
+}
+
+export interface RadarScanState {
+  scanY: number;
+  beamOpacity: number;
+  cycleIndex: number;
+}
+
+export interface RadarLightBand {
+  scanY: number;
+  bandTop: number;
+  bandBottom: number;
+  trailPx: number;
+  leadPx: number;
+  opacity: number;
+}
+
+export interface RadarLightBandBrushes {
+  lightBand: RadarLightBand;
+  fillGrad: CanvasGradient;
+  strokeGrad: CanvasGradient;
+  coreGrad: CanvasGradient;
+  isDark: boolean;
+}
+
+export interface CanvasViewportMetrics {
+  cssWidth: number;
+  cssHeight: number;
+  offsetX: number;
+  offsetY: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+/**
+ * Computes the Canvas backing-store dimensions and 2D transform directly from the
+ * canvas element's rendered CSS box (`getBoundingClientRect()`). Using `window.innerWidth`
+ * when a classic scrollbar shrinks the fixed viewport (e.g. `scrollbar-gutter: stable`
+ * or `overflow-y: scroll`) compresses the canvas horizontally and causes progressive
+ * leftward drift toward the right side of the page; sizing to the actual CSS box keeps
+ * canvas coordinates 1:1 with `Range.getClientRects()`.
+ */
+export function computeCanvasViewportMetrics(
+  canvasRect: Pick<DOMRectReadOnly, "left" | "top" | "width" | "height"> | null | undefined,
+  fallbackWidth: number,
+  fallbackHeight: number,
+  devicePixelRatio: number
+): CanvasViewportMetrics {
+  const dpr = clamp(
+    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1,
+    1,
+    2
+  );
+  const hasRect = Boolean(canvasRect && canvasRect.width > 0 && canvasRect.height > 0);
+  const cssWidth = hasRect ? canvasRect!.width : Math.max(1, fallbackWidth || 1280);
+  const cssHeight = hasRect ? canvasRect!.height : Math.max(1, fallbackHeight || 900);
+  const offsetX = hasRect && Number.isFinite(canvasRect!.left) ? canvasRect!.left : 0;
+  const offsetY = hasRect && Number.isFinite(canvasRect!.top) ? canvasRect!.top : 0;
+  const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+  const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+  return {
+    cssWidth,
+    cssHeight,
+    offsetX,
+    offsetY,
+    pixelWidth,
+    pixelHeight,
+    scaleX: pixelWidth / cssWidth,
+    scaleY: pixelHeight / cssHeight
+  };
+}
 
 export interface FontLineMetrics {
   /** Fraction of the range font box from top to alphabetic baseline (fontAscent / fontBoxHeight). */
@@ -278,6 +362,183 @@ function detectDarkPage(): boolean {
   }
 }
 
+function detectReducedMotion(): boolean {
+  try {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Computes the tight union bounding box of a block's real measured text lines.
+ * Unlike element.getBoundingClientRect(), this strictly hugs extracted text nodes
+ * and excludes surrounding container whitespace, icons, or hidden siblings.
+ */
+export function computeBlockBounds(rects: RectBox[]): RectBox | null {
+  if (rects.length === 0) return null;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const r of rects) {
+    if (r.left < left) left = r.left;
+    if (r.top < top) top = r.top;
+    if (r.right > right) right = r.right;
+    if (r.bottom > bottom) bottom = r.bottom;
+  }
+  if (!Number.isFinite(left) || right <= left || bottom <= top) return null;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top
+  };
+}
+
+const ASCII_WORD_CHAR_RE = /^[A-Za-z0-9]$/;
+
+/**
+ * Finds non-overlapping occurrences of target terms in a text string.
+ * Enforces word boundaries for ASCII/Latin terms so short terms like "Rot" do not
+ * match inside unrelated words like "protocol", while supporting direct substring
+ * matching for CJK/Katakana/Hangul scripts.
+ */
+export function findTermOccurrencesInText(text: string, terms: string[]): TermMatchSpan[] {
+  if (!text || terms.length === 0) return [];
+
+  const normalizedTerms: Array<{ term: string; lower: string; startsAscii: boolean; endsAscii: boolean }> = [];
+  const seen = new Set<string>();
+  for (const raw of terms) {
+    const cleaned = raw.trim();
+    if (cleaned.length < 2) continue;
+    const lower = cleaned.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    normalizedTerms.push({
+      term: cleaned,
+      lower,
+      startsAscii: ASCII_WORD_CHAR_RE.test(cleaned[0]!),
+      endsAscii: ASCII_WORD_CHAR_RE.test(cleaned[cleaned.length - 1]!)
+    });
+  }
+  if (normalizedTerms.length === 0) return [];
+
+  // Longest terms first so compound proper nouns win over shorter sub-terms
+  normalizedTerms.sort((a, b) => b.term.length - a.term.length);
+
+  const lowerText = text.toLowerCase();
+  const candidates: TermMatchSpan[] = [];
+
+  for (const entry of normalizedTerms) {
+    let searchFrom = 0;
+    while (searchFrom <= lowerText.length - entry.lower.length) {
+      const idx = lowerText.indexOf(entry.lower, searchFrom);
+      if (idx === -1) break;
+      const end = idx + entry.lower.length;
+      const before = idx > 0 ? text[idx - 1]! : "";
+      const after = end < text.length ? text[end]! : "";
+      const validStart = !entry.startsAscii || !before || !ASCII_WORD_CHAR_RE.test(before);
+      const validEnd = !entry.endsAscii || !after || !ASCII_WORD_CHAR_RE.test(after);
+      if (validStart && validEnd) {
+        candidates.push({ start: idx, end, term: entry.term });
+      }
+      searchFrom = idx + 1;
+    }
+  }
+
+  if (candidates.length <= 1) return candidates;
+
+  // Resolve overlaps: prefer longer match, then earlier start
+  candidates.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
+  const chosen: TermMatchSpan[] = [];
+  for (const span of candidates) {
+    const overlaps = chosen.some((c) => span.start < c.end && span.end > c.start);
+    if (!overlaps) {
+      chosen.push(span);
+    }
+  }
+
+  chosen.sort((a, b) => a.start - b.start);
+  return chosen;
+}
+
+function computeRadarTrailPx(viewportHeight: number): number {
+  return clamp(viewportHeight * 0.22, 130, 210);
+}
+
+export function computeRadarScanState(elapsedMs: number, viewportHeight: number): RadarScanState {
+  const safeElapsed = Math.max(0, elapsedMs);
+  const cycleIndex = Math.floor(safeElapsed / RADAR_CYCLE_MS);
+  const cycleOffset = safeElapsed % RADAR_CYCLE_MS;
+  const trailPx = computeRadarTrailPx(viewportHeight);
+  const startY = -RADAR_LEAD_PX - 12;
+  const endY = viewportHeight + trailPx + 16;
+
+  if (cycleOffset > RADAR_SWEEP_MS) {
+    return { scanY: endY, beamOpacity: 0, cycleIndex };
+  }
+
+  const t = cycleOffset / RADAR_SWEEP_MS;
+  const scanY = startY + (endY - startY) * t;
+  let beamOpacity = 1;
+  if (t < 0.04) {
+    beamOpacity = t / 0.04;
+  } else if (t > 0.94) {
+    beamOpacity = (1 - t) / 0.06;
+  }
+  return {
+    scanY,
+    beamOpacity: clamp(beamOpacity, 0, 1),
+    cycleIndex
+  };
+}
+
+export function computeRadarLightBand(
+  scan: RadarScanState,
+  viewportHeight: number
+): RadarLightBand {
+  const trailPx = computeRadarTrailPx(viewportHeight);
+  return {
+    scanY: scan.scanY,
+    bandTop: scan.scanY - trailPx,
+    bandBottom: scan.scanY + RADAR_LEAD_PX,
+    trailPx,
+    leadPx: RADAR_LEAD_PX,
+    opacity: clamp(scan.beamOpacity, 0, 1)
+  };
+}
+
+/**
+ * Computes the peak local light-strip illumination (0..1) reaching a block's vertical
+ * span. Blocks outside the moving light band return 0 and fade completely back out
+ * once the light strip glides past them.
+ */
+export function computeBlockSweepIntensity(
+  bounds: RectBox,
+  scan: RadarScanState,
+  viewportHeight: number
+): number {
+  const band = computeRadarLightBand(scan, viewportHeight);
+  if (band.opacity <= 0.001) return 0;
+
+  const top = bounds.top - 4;
+  const bottom = bounds.bottom + 4;
+  if (bottom < band.bandTop || top > band.bandBottom) {
+    return 0;
+  }
+
+  const closestY = clamp(band.scanY, top, bottom);
+  if (closestY <= band.scanY) {
+    const t = clamp(1 - (band.scanY - closestY) / band.trailPx, 0, 1);
+    return clamp(t * t * band.opacity, 0, 1);
+  }
+  const t = clamp(1 - (closestY - band.scanY) / band.leadPx, 0, 1);
+  return clamp(t * t * band.opacity, 0, 1);
+}
+
 export function measureBlockLineRects(
   block: ExtractedTextBlock,
   viewportWidth: number,
@@ -361,7 +622,7 @@ function getHighlighterBox(r: RectBox): {
   };
 }
 
-function fillRoundedRect(
+function traceRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -377,7 +638,489 @@ function fillRoundedRect(
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number
+): void {
+  traceRoundedRect(ctx, x, y, w, h, radius);
   ctx.fill();
+}
+
+/**
+ * Paints a luminous top-to-bottom blue-purple radar scanning beam across the viewport.
+ */
+export function paintRadarScanLine(
+  ctx: CanvasRenderingContext2D,
+  viewportWidth: number,
+  viewportHeight: number,
+  scanY: number,
+  opacity: number,
+  isDark: boolean
+): void {
+  const trailHeight = Math.min(86, Math.max(48, viewportHeight * 0.095));
+  if (opacity <= 0.01 || scanY < -60 || scanY > viewportHeight + trailHeight + 24) return;
+
+  ctx.save();
+
+  // Soft trailing luminous wash above the beam
+  const washGrad = ctx.createLinearGradient(0, scanY - trailHeight, 0, scanY);
+  washGrad.addColorStop(0, "rgba(99, 102, 241, 0)");
+  washGrad.addColorStop(
+    0.62,
+    isDark
+      ? `rgba(129, 140, 248, ${(0.06 * opacity).toFixed(3)})`
+      : `rgba(99, 102, 241, ${(0.045 * opacity).toFixed(3)})`
+  );
+  washGrad.addColorStop(
+    1,
+    isDark
+      ? `rgba(168, 85, 247, ${(0.18 * opacity).toFixed(3)})`
+      : `rgba(139, 92, 246, ${(0.12 * opacity).toFixed(3)})`
+  );
+  ctx.fillStyle = washGrad;
+  ctx.fillRect(0, scanY - trailHeight, viewportWidth, trailHeight);
+
+  // Crisp luminous blue -> indigo -> purple scanning beam
+  const beamGrad = ctx.createLinearGradient(0, scanY, viewportWidth, scanY);
+  beamGrad.addColorStop(0, "rgba(59, 130, 246, 0)");
+  beamGrad.addColorStop(
+    0.05,
+    isDark
+      ? `rgba(96, 165, 250, ${(0.88 * opacity).toFixed(3)})`
+      : `rgba(59, 130, 246, ${(0.85 * opacity).toFixed(3)})`
+  );
+  beamGrad.addColorStop(
+    0.34,
+    isDark
+      ? `rgba(129, 140, 248, ${(0.98 * opacity).toFixed(3)})`
+      : `rgba(99, 102, 241, ${(0.95 * opacity).toFixed(3)})`
+  );
+  beamGrad.addColorStop(
+    0.58,
+    isDark
+      ? `rgba(192, 132, 252, ${(1.0 * opacity).toFixed(3)})`
+      : `rgba(168, 85, 247, ${(0.98 * opacity).toFixed(3)})`
+  );
+  beamGrad.addColorStop(
+    0.84,
+    isDark
+      ? `rgba(167, 139, 250, ${(0.94 * opacity).toFixed(3)})`
+      : `rgba(124, 58, 237, ${(0.9 * opacity).toFixed(3)})`
+  );
+  beamGrad.addColorStop(
+    0.95,
+    isDark
+      ? `rgba(96, 165, 250, ${(0.86 * opacity).toFixed(3)})`
+      : `rgba(59, 130, 246, ${(0.82 * opacity).toFixed(3)})`
+  );
+  beamGrad.addColorStop(1, "rgba(192, 132, 252, 0)");
+
+  ctx.shadowColor = `rgba(139, 92, 246, ${(0.72 * opacity).toFixed(3)})`;
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = beamGrad;
+  ctx.fillRect(0, scanY - 1, viewportWidth, 2);
+
+  // Subtle white-violet core highlight for luminous sharpness
+  const coreGrad = ctx.createLinearGradient(0, scanY, viewportWidth, scanY);
+  coreGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+  coreGrad.addColorStop(0.15, `rgba(243, 232, 255, ${(0.7 * opacity).toFixed(3)})`);
+  coreGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.85 * opacity).toFixed(3)})`);
+  coreGrad.addColorStop(0.85, `rgba(243, 232, 255, ${(0.7 * opacity).toFixed(3)})`);
+  coreGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = coreGrad;
+  ctx.fillRect(0, scanY - 0.5, viewportWidth, 1);
+
+  ctx.restore();
+}
+
+/**
+ * Builds viewport-space vertical light-strip gradients once per animation frame so
+ * every text chunk border is illuminated strictly where the passing light strip touches it.
+ */
+export function createRadarLightBandBrushes(
+  ctx: CanvasRenderingContext2D,
+  lightBand: RadarLightBand,
+  isDark: boolean
+): RadarLightBandBrushes {
+  const { scanY, bandTop, bandBottom, opacity } = lightBand;
+  const span = Math.max(1, bandBottom - bandTop);
+  const peak = clamp((scanY - bandTop) / span, 0.1, 0.95);
+  const behind = (frac: number) => clamp(peak * (1 - frac), 0, 1);
+  const ahead = (frac: number) => clamp(peak + (1 - peak) * frac, 0, 1);
+
+  const fillPeak = (isDark ? 0.125 : 0.08) * opacity;
+  const fillGrad = ctx.createLinearGradient(0, bandTop, 0, bandBottom);
+  fillGrad.addColorStop(0, "rgba(59, 130, 246, 0)");
+  fillGrad.addColorStop(
+    behind(0.68),
+    isDark
+      ? `rgba(96, 165, 250, ${(0.08 * fillPeak).toFixed(4)})`
+      : `rgba(59, 130, 246, ${(0.08 * fillPeak).toFixed(4)})`
+  );
+  fillGrad.addColorStop(
+    behind(0.32),
+    isDark
+      ? `rgba(129, 140, 248, ${(0.42 * fillPeak).toFixed(4)})`
+      : `rgba(99, 102, 241, ${(0.42 * fillPeak).toFixed(4)})`
+  );
+  fillGrad.addColorStop(
+    peak,
+    isDark
+      ? `rgba(192, 132, 252, ${fillPeak.toFixed(4)})`
+      : `rgba(147, 51, 234, ${fillPeak.toFixed(4)})`
+  );
+  fillGrad.addColorStop(
+    ahead(0.45),
+    isDark
+      ? `rgba(129, 140, 248, ${(0.3 * fillPeak).toFixed(4)})`
+      : `rgba(99, 102, 241, ${(0.3 * fillPeak).toFixed(4)})`
+  );
+  fillGrad.addColorStop(1, "rgba(99, 102, 241, 0)");
+
+  const strokePeak = (isDark ? 0.96 : 0.9) * opacity;
+  const strokeGrad = ctx.createLinearGradient(0, bandTop, 0, bandBottom);
+  strokeGrad.addColorStop(0, "rgba(59, 130, 246, 0)");
+  strokeGrad.addColorStop(
+    behind(0.75),
+    isDark
+      ? `rgba(96, 165, 250, ${(0.08 * strokePeak).toFixed(4)})`
+      : `rgba(59, 130, 246, ${(0.08 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    behind(0.48),
+    isDark
+      ? `rgba(110, 152, 249, ${(0.28 * strokePeak).toFixed(4)})`
+      : `rgba(79, 116, 244, ${(0.28 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    behind(0.24),
+    isDark
+      ? `rgba(129, 140, 248, ${(0.6 * strokePeak).toFixed(4)})`
+      : `rgba(99, 102, 241, ${(0.6 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    behind(0.08),
+    isDark
+      ? `rgba(167, 139, 250, ${(0.88 * strokePeak).toFixed(4)})`
+      : `rgba(139, 92, 246, ${(0.88 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    peak,
+    isDark
+      ? `rgba(192, 132, 252, ${strokePeak.toFixed(4)})`
+      : `rgba(147, 51, 234, ${strokePeak.toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    ahead(0.35),
+    isDark
+      ? `rgba(167, 139, 250, ${(0.45 * strokePeak).toFixed(4)})`
+      : `rgba(124, 58, 237, ${(0.45 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(
+    ahead(0.7),
+    isDark
+      ? `rgba(129, 140, 248, ${(0.12 * strokePeak).toFixed(4)})`
+      : `rgba(99, 102, 241, ${(0.12 * strokePeak).toFixed(4)})`
+  );
+  strokeGrad.addColorStop(1, "rgba(99, 102, 241, 0)");
+
+  const coreTop = scanY - 34;
+  const coreBottom = scanY + 12;
+  const coreGrad = ctx.createLinearGradient(0, coreTop, 0, coreBottom);
+  coreGrad.addColorStop(0, "rgba(168, 85, 247, 0)");
+  coreGrad.addColorStop(
+    0.52,
+    isDark
+      ? `rgba(216, 180, 254, ${(0.42 * opacity).toFixed(4)})`
+      : `rgba(192, 132, 252, ${(0.38 * opacity).toFixed(4)})`
+  );
+  coreGrad.addColorStop(
+    0.74,
+    isDark
+      ? `rgba(255, 255, 255, ${(0.86 * opacity).toFixed(4)})`
+      : `rgba(243, 232, 255, ${(0.72 * opacity).toFixed(4)})`
+  );
+  coreGrad.addColorStop(
+    0.88,
+    isDark
+      ? `rgba(196, 181, 253, ${(0.3 * opacity).toFixed(4)})`
+      : `rgba(167, 139, 250, ${(0.24 * opacity).toFixed(4)})`
+  );
+  coreGrad.addColorStop(1, "rgba(129, 140, 248, 0)");
+
+  return { lightBand, fillGrad, strokeGrad, coreGrad, isDark };
+}
+
+/**
+ * Paints a luminous blue-purple border around a real extracted text chunk.
+ * When given `RadarLightBandBrushes`, illuminates only the local portion intersected
+ * by the passing light strip; when given a scalar intensity, paints a calm static outline
+ * (used for prefers-reduced-motion).
+ */
+export function paintAnalyzedBlockOutline(
+  ctx: CanvasRenderingContext2D,
+  bounds: RectBox,
+  intensityOrBrushes: number | RadarLightBandBrushes,
+  isDark: boolean
+): void {
+  const padX = clamp(bounds.height * 0.12, 3, 4.5);
+  const padY = clamp(bounds.height * 0.08, 2, 3);
+  const x = bounds.left - padX;
+  const y = bounds.top - padY;
+  const w = bounds.width + padX * 2;
+  const h = bounds.height + padY * 2;
+  const radius = clamp(Math.min(w, h) * 0.22, 4, 7);
+
+  if (typeof intensityOrBrushes !== "number") {
+    const { lightBand, fillGrad, strokeGrad, coreGrad } = intensityOrBrushes;
+    if (lightBand.opacity <= 0.01 || y + h < lightBand.bandTop || y > lightBand.bandBottom) {
+      return;
+    }
+
+    ctx.save();
+    ctx.fillStyle = fillGrad;
+    fillRoundedRect(ctx, x, y, w, h, radius);
+
+    ctx.shadowColor = `rgba(139, 92, 246, ${(lightBand.opacity * (isDark ? 0.62 : 0.44)).toFixed(3)})`;
+    ctx.shadowBlur = 7 * lightBand.opacity;
+    ctx.strokeStyle = strokeGrad;
+    ctx.lineWidth = 1.55;
+    traceRoundedRect(ctx, x, y, w, h, radius);
+    ctx.stroke();
+
+    // Specular hot-core gleam where the horizontal light strip physically crosses the border
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = coreGrad;
+    ctx.lineWidth = isDark ? 1.15 : 0.95;
+    ctx.stroke();
+
+    ctx.restore();
+    return;
+  }
+
+  const intensity = intensityOrBrushes;
+  if (intensity <= 0.01) return;
+
+  ctx.save();
+
+  // Whisper-soft static blue-purple fill for reduced-motion mode
+  const fillAlpha = (isDark ? 0.115 : 0.075) * intensity;
+  if (fillAlpha > 0.008) {
+    const fillGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+    if (isDark) {
+      fillGrad.addColorStop(0, `rgba(96, 165, 250, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(0.5, `rgba(129, 140, 248, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(1, `rgba(192, 132, 252, ${fillAlpha.toFixed(3)})`);
+    } else {
+      fillGrad.addColorStop(0, `rgba(59, 130, 246, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(0.5, `rgba(99, 102, 241, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(1, `rgba(147, 51, 234, ${fillAlpha.toFixed(3)})`);
+    }
+    ctx.fillStyle = fillGrad;
+    fillRoundedRect(ctx, x, y, w, h, radius);
+  }
+
+  const strokeAlpha = (isDark ? 0.92 : 0.84) * intensity;
+  const strokeGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+  if (isDark) {
+    strokeGrad.addColorStop(0, `rgba(96, 165, 250, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(0.42, `rgba(129, 140, 248, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(0.76, `rgba(192, 132, 252, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(1, `rgba(232, 121, 249, ${strokeAlpha.toFixed(3)})`);
+  } else {
+    strokeGrad.addColorStop(0, `rgba(59, 130, 246, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(0.42, `rgba(99, 102, 241, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(0.76, `rgba(147, 51, 234, ${strokeAlpha.toFixed(3)})`);
+    strokeGrad.addColorStop(1, `rgba(192, 132, 252, ${strokeAlpha.toFixed(3)})`);
+  }
+
+  if (intensity > 0.32) {
+    ctx.shadowColor = `rgba(139, 92, 246, ${(intensity * (isDark ? 0.62 : 0.45)).toFixed(3)})`;
+    ctx.shadowBlur = 7 * intensity;
+  }
+  ctx.strokeStyle = strokeGrad;
+  ctx.lineWidth = intensity > 0.45 ? 1.5 : 1.1;
+  traceRoundedRect(ctx, x, y, w, h, radius);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Paints luminous blue-purple rounded highlight boxes directly over matched proper nouns
+ * during the terminology verification (`searching`) stage.
+ */
+export function paintTermHighlightRects(
+  ctx: CanvasRenderingContext2D,
+  rects: RectBox[],
+  now: number,
+  isDark: boolean,
+  reducedMotion = false
+): void {
+  if (rects.length === 0) return;
+
+  const pulse = reducedMotion ? 0.65 : 0.5 + 0.5 * Math.sin((now / 420) * Math.PI);
+  const phase = (now % 1350) / 1350;
+
+  for (const r of rects) {
+    const padX = clamp(r.height * 0.22, 3, 5);
+    const padY = clamp(r.height * 0.1, 1.5, 2.5);
+    const x = r.left - padX;
+    const y = r.top - padY;
+    const w = r.width + padX * 2;
+    const h = r.height + padY * 2;
+    const radius = clamp(h * 0.26, 3.5, 6);
+
+    ctx.save();
+
+    // Soft luminous blue-purple translucent capsule fill
+    const fillAlpha = isDark ? 0.17 + pulse * 0.07 : 0.13 + pulse * 0.06;
+    const fillGrad = ctx.createLinearGradient(x, y, x + w, y);
+    if (isDark) {
+      fillGrad.addColorStop(0, `rgba(96, 165, 250, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(0.5, `rgba(129, 140, 248, ${(fillAlpha + 0.02).toFixed(3)})`);
+      fillGrad.addColorStop(1, `rgba(192, 132, 252, ${(fillAlpha + 0.03).toFixed(3)})`);
+    } else {
+      fillGrad.addColorStop(0, `rgba(59, 130, 246, ${fillAlpha.toFixed(3)})`);
+      fillGrad.addColorStop(0.5, `rgba(99, 102, 241, ${(fillAlpha + 0.02).toFixed(3)})`);
+      fillGrad.addColorStop(1, `rgba(168, 85, 247, ${(fillAlpha + 0.03).toFixed(3)})`);
+    }
+    ctx.fillStyle = fillGrad;
+    fillRoundedRect(ctx, x, y, w, h, radius);
+
+    // Subtle traveling light sheen inside the term box
+    if (!reducedMotion) {
+      ctx.save();
+      traceRoundedRect(ctx, x, y, w, h, radius);
+      ctx.clip();
+      const sheenW = Math.max(24, w * 0.55);
+      const sheenCenter = x - sheenW * 0.5 + (w + sheenW) * phase;
+      const sheenGrad = ctx.createLinearGradient(
+        sheenCenter - sheenW * 0.5,
+        y,
+        sheenCenter + sheenW * 0.5,
+        y
+      );
+      const sheenPeak = isDark ? 0.26 : 0.2;
+      sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      sheenGrad.addColorStop(0.5, `rgba(233, 213, 255, ${sheenPeak.toFixed(3)})`);
+      sheenGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = sheenGrad;
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
+    }
+
+    // Crisp luminous blue-purple gradient border + breathing halo
+    const strokeAlpha = 0.78 + pulse * 0.22;
+    const strokeGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+    if (isDark) {
+      strokeGrad.addColorStop(0, `rgba(96, 165, 250, ${strokeAlpha.toFixed(3)})`);
+      strokeGrad.addColorStop(0.48, `rgba(167, 139, 250, ${strokeAlpha.toFixed(3)})`);
+      strokeGrad.addColorStop(1, `rgba(232, 121, 249, ${strokeAlpha.toFixed(3)})`);
+    } else {
+      strokeGrad.addColorStop(0, `rgba(59, 130, 246, ${strokeAlpha.toFixed(3)})`);
+      strokeGrad.addColorStop(0.48, `rgba(124, 58, 237, ${strokeAlpha.toFixed(3)})`);
+      strokeGrad.addColorStop(1, `rgba(192, 132, 252, ${strokeAlpha.toFixed(3)})`);
+    }
+
+    ctx.shadowColor = `rgba(139, 92, 246, ${((isDark ? 0.54 : 0.36) + pulse * 0.16).toFixed(3)})`;
+    ctx.shadowBlur = 5 + pulse * 3;
+    ctx.strokeStyle = strokeGrad;
+    ctx.lineWidth = 1.4;
+    traceRoundedRect(ctx, x, y, w, h, radius);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+export function measureTermHighlightRects(
+  blocks: ExtractedTextBlock[],
+  terms: string[],
+  viewportWidth: number,
+  viewportHeight: number,
+  measureCtx?: CanvasRenderingContext2D | null
+): RectBox[] {
+  if (blocks.length === 0 || terms.length === 0) return [];
+
+  const results: RectBox[] = [];
+
+  for (const block of blocks) {
+    if (!block.container.isConnected) continue;
+    const clipCache = new Map<Element | null, Map<Element | null, RectBox | null>>();
+    const fontCache = new Map<Element | null, FontLineMetrics | null>();
+
+    for (const node of block.nodes) {
+      if (results.length >= MAX_TERM_HIGHLIGHT_RECTS) return results;
+      const text = node.nodeValue;
+      if (!node.isConnected || !text || !text.trim()) continue;
+
+      const spans = findTermOccurrencesInText(text, terms);
+      if (spans.length === 0) continue;
+
+      const parentKey = node.parentElement ?? null;
+      const slotKey = (node as Text & { assignedSlot?: HTMLSlotElement | null }).assignedSlot ?? null;
+      let slotMap = clipCache.get(parentKey);
+      if (!slotMap) {
+        slotMap = new Map();
+        clipCache.set(parentKey, slotMap);
+      }
+
+      let clip: RectBox | null;
+      if (slotMap.has(slotKey)) {
+        clip = slotMap.get(slotKey) ?? null;
+      } else {
+        clip = computeComposedNodeClipBounds(node, viewportWidth, viewportHeight);
+        slotMap.set(slotKey, clip);
+      }
+      if (!clip) continue;
+
+      let metrics: FontLineMetrics | null;
+      if (fontCache.has(parentKey)) {
+        metrics = fontCache.get(parentKey) ?? null;
+      } else {
+        metrics = measureFontLineMetrics(parentKey, measureCtx);
+        fontCache.set(parentKey, metrics);
+      }
+
+      for (const span of spans) {
+        if (results.length >= MAX_TERM_HIGHLIGHT_RECTS) return results;
+        const hasCjk = CJK_CHAR_RE.test(text.slice(span.start, span.end));
+        try {
+          const range = document.createRange();
+          range.setStart(node, span.start);
+          range.setEnd(node, span.end);
+          const clientRects = range.getClientRects();
+          const spanRects: RectBox[] = [];
+          for (let i = 0; i < clientRects.length; i++) {
+            const r = clientRects[i]!;
+            if (r.width < 1 || r.height < 1) continue;
+            const rawBox = toRectBox(r);
+            const aligned = metrics ? alignRectToCapBaseline(rawBox, metrics, hasCjk) : rawBox;
+            const clipped = clipRect(aligned, clip);
+            if (clipped && clipped.width >= 2 && clipped.height >= 2) {
+              spanRects.push(clipped);
+            }
+          }
+          for (const merged of mergeLineRects(spanRects)) {
+            results.push(merged);
+            if (results.length >= MAX_TERM_HIGHLIGHT_RECTS) return results;
+          }
+        } catch {
+          // Ignore detached or cross-document range errors
+        }
+      }
+    }
+  }
+
+  return results;
 }
 
 export function paintScanningLineRects(
@@ -481,14 +1224,15 @@ export function paintScanningLineRects(
  *    inside Blink with zero layout mutation and zero scroll drift.
  * 2. A closed Shadow DOM full-viewport `<canvas>` renders silky line-by-line shimmer &
  *    completion fades for visible active text (including open Shadow DOM text).
- * Textual progress status is reported via Chrome's native progress notifications instead
- * of injecting progress banners or chips into the page.
+ * Textual progress status is reported via non-intrusive tab-bound indicators (top 2px hairline
+ * bar, dynamic Tab Favicon ring, and per-tab toolbar badge/popup) instead of intrusive banners.
  */
 export class TranslationOverlay {
   private tracked = new Map<string, TrackedBlock>();
   private containerToIds = new Map<Element, Set<string>>();
   private visibleContainers = new Set<Element>();
   private observer: IntersectionObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   private host: HTMLDivElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -500,9 +1244,14 @@ export class TranslationOverlay {
   private highlightsDirty = false;
   private highlightSyncScheduled = false;
   private isDark = false;
+  private isReducedMotion = false;
   private useNativeHighlights = false;
 
   private stageKind: ContextProgressStage | "translating" = "analyzing";
+  private radarStartTime = 0;
+  private lastRadarScan: RadarScanState | null = null;
+  private highlightedTerms: string[] = [];
+  private termStageEnteredAt = 0;
 
   private readonly onViewportChange = () => {
     this.scheduleFrame();
@@ -512,8 +1261,13 @@ export class TranslationOverlay {
     this.clearFinishTimer();
     clearFontMetricsCache();
     this.isDark = detectDarkPage();
+    this.isReducedMotion = detectReducedMotion();
     this.useNativeHighlights = getCssHighlightRegistry() !== null;
     this.stageKind = "analyzing";
+    this.radarStartTime = performance.now();
+    this.lastRadarScan = null;
+    this.highlightedTerms = [];
+    this.termStageEnteredAt = 0;
 
     this.ensureMounted();
     this.addBlocks(blocks, "analyzing");
@@ -524,6 +1278,7 @@ export class TranslationOverlay {
     if (blocks.length === 0) return;
     this.clearFinishTimer();
     this.isDark = detectDarkPage();
+    this.isReducedMotion = detectReducedMotion();
     this.useNativeHighlights = getCssHighlightRegistry() !== null;
     this.ensureMounted();
 
@@ -629,8 +1384,42 @@ export class TranslationOverlay {
     this.markHighlightsDirty();
   }
 
-  setStage(kind: ContextProgressStage | "translating"): void {
+  setStage(kind: ContextProgressStage | "translating", terms?: string[]): void {
+    const prevStage = this.stageKind;
     this.stageKind = kind;
+
+    if (kind === "analyzing") {
+      this.highlightedTerms = [];
+      this.termStageEnteredAt = 0;
+      if (prevStage !== "analyzing") {
+        this.radarStartTime = performance.now();
+      }
+    } else if (kind === "searching") {
+      if (terms && terms.length > 0) {
+        const deduped: string[] = [];
+        const seen = new Set<string>();
+        for (const raw of terms) {
+          const cleaned = raw.trim();
+          if (cleaned.length < 2) continue;
+          const key = cleaned.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          deduped.push(cleaned);
+        }
+        this.highlightedTerms = deduped;
+      }
+      if (prevStage === "analyzing" && this.highlightedTerms.length > 0) {
+        this.termStageEnteredAt = performance.now();
+      }
+    } else if (kind === "refining") {
+      if (terms && terms.length > 0) {
+        this.highlightedTerms = terms.map((t) => t.trim()).filter((t) => t.length >= 2);
+      }
+    } else if (kind === "translating") {
+      this.highlightedTerms = [];
+      this.termStageEnteredAt = 0;
+    }
+
     this.scheduleFrame();
   }
 
@@ -672,6 +1461,11 @@ export class TranslationOverlay {
       this.observer = null;
     }
 
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+
     const registry = getCssHighlightRegistry();
     if (registry) {
       for (const name of HIGHLIGHT_NAMES) {
@@ -691,6 +1485,10 @@ export class TranslationOverlay {
     this.containerToIds.clear();
     this.visibleContainers.clear();
     this.highlightsDirty = false;
+    this.highlightedTerms = [];
+    this.radarStartTime = 0;
+    this.lastRadarScan = null;
+    this.termStageEnteredAt = 0;
   }
 
   private hasFailedBlocks(): boolean {
@@ -713,14 +1511,14 @@ export class TranslationOverlay {
       style.setAttribute("data-youcanread-ui", "true");
       style.textContent = this.isDark
         ? `
-          ::highlight(ycr-analyzing) { background-color: rgba(96, 165, 250, 0.10); }
-          ::highlight(ycr-queued) { background-color: rgba(96, 165, 250, 0.08); }
+          ::highlight(ycr-analyzing) { background-color: rgba(129, 140, 248, 0.10); }
+          ::highlight(ycr-queued) { background-color: rgba(129, 140, 248, 0.08); }
           ::highlight(ycr-translating) { background-color: rgba(129, 140, 248, 0.14); }
           ::highlight(ycr-failed) { text-decoration: underline dotted rgba(248, 113, 113, 0.72); }
         `
         : `
-          ::highlight(ycr-analyzing) { background-color: rgba(37, 99, 235, 0.07); }
-          ::highlight(ycr-queued) { background-color: rgba(37, 99, 235, 0.06); }
+          ::highlight(ycr-analyzing) { background-color: rgba(99, 102, 241, 0.07); }
+          ::highlight(ycr-queued) { background-color: rgba(99, 102, 241, 0.06); }
           ::highlight(ycr-translating) { background-color: rgba(99, 102, 241, 0.11); }
           ::highlight(ycr-failed) { text-decoration: underline dotted rgba(220, 38, 38, 0.65); }
         `;
@@ -755,7 +1553,7 @@ export class TranslationOverlay {
     const host = document.createElement("div");
     host.setAttribute("data-youcanread-ui", "true");
     host.style.cssText =
-      "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483646; contain: layout style;";
+      "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; contain: layout style;";
 
     const shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
@@ -763,8 +1561,8 @@ export class TranslationOverlay {
       .layer {
         position: fixed;
         inset: 0;
-        width: 100vw;
-        height: 100vh;
+        width: 100%;
+        height: 100%;
         pointer-events: none;
         display: block;
       }
@@ -779,6 +1577,11 @@ export class TranslationOverlay {
     this.host = host;
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(this.onViewportChange);
+      this.resizeObserver.observe(canvas);
+    }
 
     window.addEventListener("scroll", this.onViewportChange, { capture: true, passive: true });
     window.addEventListener("resize", this.onViewportChange, { passive: true });
@@ -880,23 +1683,37 @@ export class TranslationOverlay {
       this.syncNativeHighlights();
     }
 
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 900;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const fallbackW = document.documentElement?.clientWidth || window.innerWidth || 1280;
+    const fallbackH = document.documentElement?.clientHeight || window.innerHeight || 900;
+    const canvasRect = this.canvas ? this.canvas.getBoundingClientRect() : null;
+    const vp = computeCanvasViewportMetrics(
+      canvasRect,
+      fallbackW,
+      fallbackH,
+      window.devicePixelRatio || 1
+    );
+    const vw = vp.cssWidth;
+    const vh = vp.cssHeight;
 
     if (this.canvas && this.ctx) {
-      const targetW = Math.max(1, Math.round(vw * dpr));
-      const targetH = Math.max(1, Math.round(vh * dpr));
-      if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-        this.canvas.width = targetW;
-        this.canvas.height = targetH;
+      if (this.canvas.width !== vp.pixelWidth || this.canvas.height !== vp.pixelHeight) {
+        this.canvas.width = vp.pixelWidth;
+        this.canvas.height = vp.pixelHeight;
       }
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.ctx.clearRect(0, 0, vw, vh);
+      this.ctx.setTransform(
+        vp.scaleX,
+        0,
+        0,
+        vp.scaleY,
+        -vp.offsetX * vp.scaleX,
+        -vp.offsetY * vp.scaleY
+      );
+      this.ctx.clearRect(vp.offsetX, vp.offsetY, vw, vh);
     }
 
     let needsContinuousAnim = false;
     const expiredDoneIds: string[] = [];
+    const visibleAnalyzingBlocks: ExtractedTextBlock[] = [];
 
     for (const container of this.visibleContainers) {
       if (!container.isConnected) continue;
@@ -927,7 +1744,12 @@ export class TranslationOverlay {
           continue;
         }
 
-        if (entry.state === "translating" || entry.state === "analyzing") {
+        if (entry.state === "analyzing") {
+          visibleAnalyzingBlocks.push(entry.block);
+          continue;
+        }
+
+        if (entry.state === "translating") {
           needsContinuousAnim = true;
           const rects = measureBlockLineRects(entry.block, vw, vh);
           if (rects.length === 0) continue;
@@ -943,8 +1765,8 @@ export class TranslationOverlay {
             const rects = measureBlockLineRects(entry.block, vw, vh);
             if (rects.length === 0) continue;
             this.ctx.fillStyle = this.isDark
-              ? "rgba(96, 165, 250, 0.105)"
-              : "rgba(37, 99, 235, 0.075)";
+              ? "rgba(129, 140, 248, 0.095)"
+              : "rgba(99, 102, 241, 0.065)";
             for (const r of rects) {
               const box = getHighlighterBox(r);
               fillRoundedRect(this.ctx, box.x, box.y, box.w, box.h, box.radius);
@@ -974,6 +1796,48 @@ export class TranslationOverlay {
       }
     }
 
+    // Stage 1 (radar scan + swept real-chunk borders) & Stage 2 (proper-noun highlight boxes)
+    if (visibleAnalyzingBlocks.length > 0 && this.ctx) {
+      const wantsTermBoxes =
+        (this.stageKind === "searching" || this.stageKind === "refining") &&
+        this.highlightedTerms.length > 0;
+      const termRects = wantsTermBoxes
+        ? measureTermHighlightRects(visibleAnalyzingBlocks, this.highlightedTerms, vw, vh, this.ctx)
+        : [];
+
+      if (termRects.length > 0) {
+        // Brief cross-fade of the last light-strip frame when transitioning into term verification
+        if (this.termStageEnteredAt > 0 && this.lastRadarScan && !this.isReducedMotion) {
+          const fadeElapsed = now - this.termStageEnteredAt;
+          if (fadeElapsed >= 0 && fadeElapsed < STAGE_CROSSFADE_MS) {
+            const fadeFactor = 1 - fadeElapsed / STAGE_CROSSFADE_MS;
+            const fadingScan: RadarScanState = {
+              ...this.lastRadarScan,
+              beamOpacity: this.lastRadarScan.beamOpacity * fadeFactor
+            };
+            this.paintRadarLightStrip(this.ctx, visibleAnalyzingBlocks, fadingScan, vw, vh);
+          }
+        }
+
+        paintTermHighlightRects(this.ctx, termRects, now, this.isDark, this.isReducedMotion);
+        if (!this.isReducedMotion) {
+          needsContinuousAnim = true;
+        }
+      } else if (this.isReducedMotion) {
+        for (const block of visibleAnalyzingBlocks) {
+          const bounds = computeBlockBounds(measureBlockLineRects(block, vw, vh));
+          if (bounds) {
+            paintAnalyzedBlockOutline(this.ctx, bounds, 0.42, this.isDark);
+          }
+        }
+      } else {
+        needsContinuousAnim = true;
+        const scan = computeRadarScanState(now - this.radarStartTime, vh);
+        this.lastRadarScan = scan;
+        this.paintRadarLightStrip(this.ctx, visibleAnalyzingBlocks, scan, vw, vh);
+      }
+    }
+
     for (const [id, entry] of this.tracked.entries()) {
       if (entry.state === "done-flash" && now - entry.stateChangedAt >= DONE_FLASH_MS) {
         expiredDoneIds.push(id);
@@ -987,6 +1851,40 @@ export class TranslationOverlay {
     if (needsContinuousAnim) {
       this.scheduleFrame();
     }
+  }
+
+  private paintRadarLightStrip(
+    ctx: CanvasRenderingContext2D,
+    blocks: ExtractedTextBlock[],
+    scan: RadarScanState,
+    vw: number,
+    vh: number
+  ): void {
+    const lightBand = computeRadarLightBand(scan, vh);
+    if (lightBand.opacity > 0.01) {
+      const brushes = createRadarLightBandBrushes(ctx, lightBand, this.isDark);
+      for (const block of blocks) {
+        // Coarse container pre-cull avoids Range creation for chunks outside the light band
+        // (skipping display:contents or 0-sized wrappers so their text children are still measured).
+        try {
+          const cr = block.container.getBoundingClientRect();
+          if (
+            cr.width > 0 &&
+            cr.height > 0 &&
+            (cr.bottom + 12 < lightBand.bandTop || cr.top - 12 > lightBand.bandBottom)
+          ) {
+            continue;
+          }
+        } catch {
+          // Ignore and measure normally
+        }
+
+        const bounds = computeBlockBounds(measureBlockLineRects(block, vw, vh));
+        if (!bounds) continue;
+        paintAnalyzedBlockOutline(ctx, bounds, brushes, this.isDark);
+      }
+    }
+    paintRadarScanLine(ctx, vw, vh, scan.scanY, scan.beamOpacity, this.isDark);
   }
 
   private drawScanningLines(

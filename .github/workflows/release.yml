@@ -1,0 +1,212 @@
+name: Release Extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_github_release:
+        description: "Create GitHub Release with .zip package and SHA256 checksum"
+        type: boolean
+        default: true
+      publish_chrome_web_store:
+        description: "Upload to Chrome Web Store (API v2)"
+        type: boolean
+        default: true
+      cws_publish_mode:
+        description: "Chrome Web Store publish mode"
+        type: choice
+        default: "publish"
+        options:
+          - publish
+          - staged
+          - draft_only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Verify & Package Extension
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      version: ${{ steps.package.outputs.version }}
+      manifest_version: ${{ steps.package.outputs.manifest_version }}
+      is_prerelease: ${{ steps.package.outputs.is_prerelease }}
+      zip_name: ${{ steps.package.outputs.zip_name }}
+      sha256_name: ${{ steps.package.outputs.sha256_name }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dev dependencies
+        run: bun install
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Run unit tests
+        run: bun test
+
+      - name: Verify Node/esbuild build
+        run: npm run build:node
+
+      - name: Build production bundle (Bun)
+        run: bun run build
+
+      - name: Validate and package extension
+        id: package
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${REF_TYPE}" = "tag" ]; then
+            node scripts/package.mjs --expected-version "${REF_NAME}" --github-output
+          else
+            node scripts/package.mjs --github-output
+          fi
+
+      - name: Verify ZIP archive and SHA256
+        env:
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+          SHA256_NAME: ${{ steps.package.outputs.sha256_name }}
+        run: |
+          unzip -t "release/${ZIP_NAME}"
+          (cd release && sha256sum -c "${SHA256_NAME}")
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youcanread-release
+          path: |
+            release/${{ steps.package.outputs.zip_name }}
+            release/${{ steps.package.outputs.sha256_name }}
+          retention-days: 30
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' || inputs.publish_github_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: youcanread-release
+          path: release
+
+      - name: Verify checksum
+        env:
+          SHA256_NAME: ${{ needs.build.outputs.sha256_name }}
+        run: (cd release && sha256sum -c "${SHA256_NAME}")
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
+          TAG: ${{ needs.build.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          SHA256_NAME: ${{ needs.build.outputs.sha256_name }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release ${TAG} already exists. Bump version in package.json and public/manifest.json before releasing."
+            exit 1
+          fi
+
+          args=(
+            release create "${TAG}"
+            "release/${ZIP_NAME}"
+            "release/${SHA256_NAME}"
+            --title "YouCanRead ${TAG}"
+            --generate-notes
+          )
+
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            args+=(--prerelease)
+          fi
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            args+=(--target "${TARGET_SHA}")
+          fi
+
+          gh "${args[@]}"
+
+  chrome-web-store:
+    name: Publish to Chrome Web Store
+    needs: [build, github-release]
+    environment: chrome-web-store
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.build.result == 'success' &&
+      (needs.github-release.result == 'success' || needs.github-release.result == 'skipped') &&
+      (
+        (github.event_name == 'push' && needs.build.outputs.is_prerelease != 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish_chrome_web_store == true)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: youcanread-release
+          path: release
+
+      - name: Verify checksum
+        env:
+          SHA256_NAME: ${{ needs.build.outputs.sha256_name }}
+        run: (cd release && sha256sum -c "${SHA256_NAME}")
+
+      - name: Upload and publish to Chrome Web Store (API v2)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_GH_RELEASE: ${{ inputs.publish_github_release }}
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          CWS_PUBLISH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.cws_publish_mode || 'publish' }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID || vars.CHROME_PUBLISHER_ID }}
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID || vars.CHROME_EXTENSION_ID }}
+          CHROME_SERVICE_ACCOUNT_JSON: ${{ secrets.CHROME_SERVICE_ACCOUNT_JSON }}
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          args=(
+            scripts/publish-cws.mjs
+            --zip "release/${ZIP_NAME}"
+            --mode "${CWS_PUBLISH_MODE}"
+          )
+          if [ "${EVENT_NAME}" = "push" ] || [ "${PUBLISH_GH_RELEASE}" = "true" ]; then
+            args+=(--allow-unconfigured)
+          fi
+          node "${args[@]}"

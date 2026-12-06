@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { analyzePageContext } from "../src/background/contextAnalyzer.js";
+import { analyzePageContext, extractSearchHighlightTerms } from "../src/background/contextAnalyzer.js";
 import { translateBatch } from "../src/background/translator.js";
 import { lookupOfficialTerm, parseDuckDuckGoHtml } from "../src/background/webSearch.js";
 import type { GitHubAuthState, ModelOption, PageDigest } from "../src/shared/types.js";
@@ -238,7 +238,10 @@ describe("webSearch, contextAnalyzer & translator", () => {
     expect(brief.searchedTerms).toContain("Malenia");
     expect(progressEvents.map((e) => e.stage)).toEqual(["analyzing", "searching", "refining"]);
     expect(progressEvents[1]?.terms).toContain("Malenia");
-    expect(progressEvents[1]?.message).toContain("Malenia");
+    expect(progressEvents[0]?.message).toBe("Understanding page content");
+    expect(progressEvents[1]?.message).toBe("Verifying terminology");
+    expect(progressEvents[1]?.message).not.toContain("Malenia");
+    expect(progressEvents[2]?.message).toBe("Aligning translation style");
 
     const translated = await translateBatch({
       auth,
@@ -262,5 +265,28 @@ describe("webSearch, contextAnalyzer & translator", () => {
     expect(translateRequestBody).toContain("玛莲妮亚");
     expect(translateRequestBody).toContain("猩红腐败");
     expect(translated["b-0"]).toBe("<t0>挑战</t0><t1>玛莲妮亚</t1><t2>前请准备好解除猩红腐败。</t2>");
+  });
+
+  it("extracts exact on-page terms for Stage 2 highlight boxes from search tool calls", () => {
+    const terms = extractSearchHighlightTerms(
+      [
+        { name: "lookup_official_term", query: "Malenia" },
+        { name: "web_search", query: "Scarlet Rot Elden Ring 中文译名", term: "Scarlet Rot" },
+        { name: "web_search", query: "Haligtree official Chinese wiki" },
+        { name: "web_search", query: "Protocol setup 中文" },
+        { name: "web_search", query: "Miquella 翻译" }
+      ],
+      ["Malenia", "Scarlet Rot", "Haligtree", "Rot"]
+    );
+
+    expect(terms).toEqual([
+      "Malenia",
+      "Scarlet Rot",
+      "Haligtree",
+      "Protocol setup",
+      "Miquella"
+    ]);
+    // "Rot" must not falsely match inside "Protocol"
+    expect(terms).not.toContain("Rot");
   });
 });

@@ -1,4 +1,8 @@
-import { DEFAULT_TARGET_LANGUAGE } from "./languages.js";
+import {
+  DEFAULT_TARGET_LANGUAGE,
+  isSupportedTargetLanguage,
+  resolveDefaultTargetLanguage
+} from "./languages.js";
 import {
   DEFAULT_CACHE_MAX_SIZE_MB,
   normalizeCacheMaxSizeMb
@@ -12,7 +16,7 @@ import type {
   TranslationBrief
 } from "./types.js";
 
-const SETTINGS_KEY = "youcanread_settings_v1";
+export const SETTINGS_KEY = "youcanread_settings_v1";
 const COPILOT_SESSION_KEY = "youcanread_copilot_session_v1";
 const DEVICE_FLOW_KEY = "youcanread_device_flow_v1";
 const BRIEF_CACHE_KEY = "youcanread_brief_cache_v1";
@@ -21,22 +25,17 @@ const ORIGIN_UI_CACHE_KEY = "youcanread_origin_ui_cache_v1";
 const ROUTE_IDENTITY_CACHE_KEY = "youcanread_route_identity_cache_v1";
 const ORIGIN_UI_IDENTITY_CACHE_KEY = "youcanread_origin_ui_identity_cache_v1";
 
-const BRIEF_CACHE_TTL_MS = 30 * 60 * 1000;
 const BRIEF_CACHE_MAX_ENTRIES = 50;
 
-const ORIGIN_GLOSSARY_TTL_MS = 24 * 60 * 60 * 1000;
 const ORIGIN_GLOSSARY_MAX_ORIGINS = 30;
 const ORIGIN_GLOSSARY_MAX_TERMS = 60;
 
-const ORIGIN_UI_TTL_MS = 24 * 60 * 60 * 1000;
 const ORIGIN_UI_MAX_ORIGINS = 25;
 const ORIGIN_UI_MAX_ITEMS = 120;
 
-const ROUTE_IDENTITY_TTL_MS = 30 * 60 * 1000;
 const ROUTE_IDENTITY_MAX_SCOPES = 20;
 const ROUTE_IDENTITY_MAX_ITEMS = 250;
 
-const ORIGIN_UI_IDENTITY_TTL_MS = 24 * 60 * 60 * 1000;
 const ORIGIN_UI_IDENTITY_MAX_SCOPES = 25;
 const ORIGIN_UI_IDENTITY_MAX_ITEMS = 200;
 
@@ -72,7 +71,6 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   selectedModel: "",
   targetLanguage: DEFAULT_TARGET_LANGUAGE,
   cachedModels: [],
-  enableNotifications: false,
   cacheMaxSizeMb: DEFAULT_CACHE_MAX_SIZE_MB
 };
 
@@ -82,11 +80,33 @@ export async function getSettings(): Promise<ExtensionSettings> {
   return {
     auth: stored?.auth ?? null,
     selectedModel: stored?.selectedModel ?? "",
-    targetLanguage: stored?.targetLanguage ?? DEFAULT_TARGET_LANGUAGE,
+    targetLanguage: isSupportedTargetLanguage(stored?.targetLanguage)
+      ? stored.targetLanguage
+      : resolveDefaultTargetLanguage(),
     cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
-    enableNotifications: stored?.enableNotifications === true,
     cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
   };
+}
+
+/**
+ * Persists the initial default settings on first installation without
+ * overwriting any valid user-chosen target language already stored.
+ */
+export async function ensureInitialSettings(): Promise<ExtensionSettings> {
+  const result = await chrome.storage.local.get(SETTINGS_KEY);
+  const stored = result[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined;
+  if (stored && isSupportedTargetLanguage(stored.targetLanguage)) {
+    return getSettings();
+  }
+  const initial: ExtensionSettings = {
+    auth: stored?.auth ?? null,
+    selectedModel: stored?.selectedModel ?? "",
+    targetLanguage: resolveDefaultTargetLanguage(),
+    cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
+    cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
+  };
+  await chrome.storage.local.set({ [SETTINGS_KEY]: initial });
+  return initial;
 }
 
 export async function saveSettings(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
@@ -136,11 +156,12 @@ function getSessionStorageArea(): chrome.storage.StorageArea | null {
 
 function pruneMapByLru<T extends { updatedAt: number }>(
   map: Record<string, T>,
-  maxEntries: number,
-  ttlMs: number,
-  now: number
+  maxEntries: number
 ): Record<string, T> {
-  const live = Object.entries(map).filter(([, v]) => v && now - v.updatedAt < ttlMs);
+  const live = Object.entries(map).filter(([, v]) => Boolean(v));
+  if (live.length <= maxEntries) {
+    return map;
+  }
   live.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
   const kept = live.slice(0, maxEntries);
   const out: Record<string, T> = {};
@@ -158,7 +179,6 @@ export async function getCachedBriefFromSession(key: string): Promise<Translatio
     const store = (result[BRIEF_CACHE_KEY] as Record<string, StoredBriefRecord> | undefined) ?? {};
     const entry = store[key];
     if (!entry) return null;
-    if (Date.now() - entry.updatedAt >= BRIEF_CACHE_TTL_MS) return null;
     return entry.brief;
   } catch {
     return null;
@@ -176,7 +196,7 @@ export async function setCachedBriefInSession(
     const result = await area.get(BRIEF_CACHE_KEY);
     const store = (result[BRIEF_CACHE_KEY] as Record<string, StoredBriefRecord> | undefined) ?? {};
     store[key] = { brief, updatedAt: now };
-    const pruned = pruneMapByLru(store, BRIEF_CACHE_MAX_ENTRIES, BRIEF_CACHE_TTL_MS, now);
+    const pruned = pruneMapByLru(store, BRIEF_CACHE_MAX_ENTRIES);
     await area.set({ [BRIEF_CACHE_KEY]: pruned });
   } catch {
     // Non-fatal cache write failure
@@ -194,7 +214,7 @@ export async function getOriginGlossaryFromSession(
       (result[ORIGIN_GLOSSARY_CACHE_KEY] as Record<string, StoredOriginGlossaryRecord> | undefined) ??
       {};
     const entry = store[originKey];
-    if (!entry || Date.now() - entry.updatedAt >= ORIGIN_GLOSSARY_TTL_MS) return [];
+    if (!entry) return [];
     return Array.isArray(entry.entries) ? entry.entries : [];
   } catch {
     return [];
@@ -226,12 +246,7 @@ export async function mergeOriginGlossaryInSession(
     }
     const mergedList = Array.from(mergedByKey.values()).slice(-ORIGIN_GLOSSARY_MAX_TERMS);
     store[originKey] = { entries: mergedList, updatedAt: now };
-    const pruned = pruneMapByLru(
-      store,
-      ORIGIN_GLOSSARY_MAX_ORIGINS,
-      ORIGIN_GLOSSARY_TTL_MS,
-      now
-    );
+    const pruned = pruneMapByLru(store, ORIGIN_GLOSSARY_MAX_ORIGINS);
     await area.set({ [ORIGIN_GLOSSARY_CACHE_KEY]: pruned });
   } catch {
     // Non-fatal
@@ -248,7 +263,7 @@ export async function getOriginUiCacheFromSession(
     const store =
       (result[ORIGIN_UI_CACHE_KEY] as Record<string, StoredOriginUiRecord> | undefined) ?? {};
     const record = store[uiScopeKey];
-    if (!record || Date.now() - record.updatedAt >= ORIGIN_UI_TTL_MS) return {};
+    if (!record) return {};
     return record.entries ?? {};
   } catch {
     return {};
@@ -287,7 +302,7 @@ export async function mergeOriginUiCacheInSession(
       capped[k] = v;
     }
     store[uiScopeKey] = { entries: capped, updatedAt: now };
-    const pruned = pruneMapByLru(store, ORIGIN_UI_MAX_ORIGINS, ORIGIN_UI_TTL_MS, now);
+    const pruned = pruneMapByLru(store, ORIGIN_UI_MAX_ORIGINS);
     await area.set({ [ORIGIN_UI_CACHE_KEY]: pruned });
   } catch {
     // Non-fatal
@@ -296,8 +311,7 @@ export async function mergeOriginUiCacheInSession(
 
 async function getIdentityScopeFromSession(
   storageKey: string,
-  scopeKey: string,
-  ttlMs: number
+  scopeKey: string
 ): Promise<SerializedIdentityCacheEntry[]> {
   const area = getSessionStorageArea();
   if (!area || !scopeKey) return [];
@@ -306,7 +320,7 @@ async function getIdentityScopeFromSession(
     const store =
       (result[storageKey] as Record<string, StoredIdentityScopeRecord> | undefined) ?? {};
     const record = store[scopeKey];
-    if (!record || Date.now() - record.updatedAt >= ttlMs) return [];
+    if (!record) return [];
     return Array.isArray(record.entries) ? record.entries : [];
   } catch {
     return [];
@@ -318,8 +332,7 @@ async function mergeIdentityScopeInSession(
   scopeKey: string,
   incoming: SerializedIdentityCacheEntry[],
   maxScopes: number,
-  maxItemsPerScope: number,
-  ttlMs: number
+  maxItemsPerScope: number
 ): Promise<void> {
   if (!scopeKey || incoming.length === 0) return;
   const area = getSessionStorageArea();
@@ -352,7 +365,7 @@ async function mergeIdentityScopeInSession(
       merged.length > maxItemsPerScope ? merged.slice(merged.length - maxItemsPerScope) : merged;
 
     store[scopeKey] = { entries: trimmed, updatedAt: now };
-    const pruned = pruneMapByLru(store, maxScopes, ttlMs, now);
+    const pruned = pruneMapByLru(store, maxScopes);
     await area.set({ [storageKey]: pruned });
   } catch {
     // Non-fatal
@@ -362,11 +375,7 @@ async function mergeIdentityScopeInSession(
 export async function getRouteIdentityCacheFromSession(
   routeScopeKey: string
 ): Promise<SerializedIdentityCacheEntry[]> {
-  return getIdentityScopeFromSession(
-    ROUTE_IDENTITY_CACHE_KEY,
-    routeScopeKey,
-    ROUTE_IDENTITY_TTL_MS
-  );
+  return getIdentityScopeFromSession(ROUTE_IDENTITY_CACHE_KEY, routeScopeKey);
 }
 
 export async function mergeRouteIdentityCacheInSession(
@@ -378,19 +387,14 @@ export async function mergeRouteIdentityCacheInSession(
     routeScopeKey,
     incoming,
     ROUTE_IDENTITY_MAX_SCOPES,
-    ROUTE_IDENTITY_MAX_ITEMS,
-    ROUTE_IDENTITY_TTL_MS
+    ROUTE_IDENTITY_MAX_ITEMS
   );
 }
 
 export async function getOriginUiIdentityCacheFromSession(
   originScopeKey: string
 ): Promise<SerializedIdentityCacheEntry[]> {
-  return getIdentityScopeFromSession(
-    ORIGIN_UI_IDENTITY_CACHE_KEY,
-    originScopeKey,
-    ORIGIN_UI_IDENTITY_TTL_MS
-  );
+  return getIdentityScopeFromSession(ORIGIN_UI_IDENTITY_CACHE_KEY, originScopeKey);
 }
 
 export async function mergeOriginUiIdentityCacheInSession(
@@ -402,8 +406,7 @@ export async function mergeOriginUiIdentityCacheInSession(
     originScopeKey,
     incoming,
     ORIGIN_UI_IDENTITY_MAX_SCOPES,
-    ORIGIN_UI_IDENTITY_MAX_ITEMS,
-    ORIGIN_UI_IDENTITY_TTL_MS
+    ORIGIN_UI_IDENTITY_MAX_ITEMS
   );
 }
 

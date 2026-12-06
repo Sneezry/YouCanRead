@@ -1,5 +1,6 @@
 import { isEligibleForContentIndex } from "../shared/cachePolicy.js";
-import { computeTranslationProgress } from "../shared/progress.js";
+import { t } from "../shared/i18n.js";
+import { computeTranslationProgress, contextStageToProgress } from "../shared/progress.js";
 import {
   BackgroundTransportError,
   sendRuntimeMessage,
@@ -11,9 +12,10 @@ import type {
   ContentCacheQueryItem,
   ContextProgressStage,
   IdentityCacheSnapshot,
-  ProgressNotificationKind,
+  TabProgressStatus,
   TranslationBrief,
-  TranslationUnit
+  TranslationUnit,
+  TriggerTranslationMode
 } from "../shared/types.js";
 import { classifyUrlChange, extractRouteSignature } from "../shared/urlRoute.js";
 import {
@@ -35,6 +37,7 @@ import {
   type ExtractedPlaceholder,
   type ExtractedTextBlock
 } from "./domExtractor.js";
+import { PageProgressIndicator } from "./progressIndicator.js";
 import { TranslationOverlay } from "./translationOverlay.js";
 
 const FIRST_BATCH_MAX_ITEMS = 10;
@@ -342,8 +345,9 @@ export class PageTranslationController {
   };
 
   private readonly overlay = new TranslationOverlay();
+  private readonly progressIndicator = new PageProgressIndicator();
   private incrementalNoticeCounter = 0;
-  private lastNotificationSignature = "";
+  private lastProgressSignature = "";
 
   private readonly getOriginalTextForNode = (node: Text): string | undefined =>
     this.originalNodeText.get(node);
@@ -397,31 +401,36 @@ export class PageTranslationController {
     targetLanguage: string,
     targetLanguageLabel: string,
     sessionId: string,
-    modelId?: string
+    modelId?: string,
+    mode: TriggerTranslationMode = "toggle"
   ): Promise<void> {
-    // Toggle off if already translated into the same language
-    if (this.state === "translated" && this.activeLanguage === targetLanguage) {
-      this.restoreAll();
-      this.reportProgressNotification({
-        sessionId: `${sessionId}:restore`,
-        kind: "info",
-        message: "已恢复原文",
-        autoClearMs: 2000
-      });
-      return;
-    }
+    if (mode === "toggle") {
+      // Toggle off if already translated into the same language
+      if (this.state === "translated" && this.activeLanguage === targetLanguage) {
+        this.restoreAll();
+        return;
+      }
 
-    // Cancel if currently translating
-    if (this.state === "translating") {
-      this.cancelActiveSession();
-      this.restoreAll();
-      this.reportProgressNotification({
-        sessionId: `${sessionId}:cancel`,
-        kind: "info",
-        message: "已取消翻译",
-        autoClearMs: 2000
-      });
-      return;
+      // Cancel if currently translating
+      if (this.state === "translating") {
+        this.cancelActiveSession();
+        this.restoreAll();
+        return;
+      }
+    } else if (mode === "start") {
+      if (this.state === "translating") {
+        return;
+      }
+      if (this.state === "translated" && this.activeLanguage === targetLanguage) {
+        return;
+      }
+    } else if (mode === "restart") {
+      if (this.state === "translating") {
+        this.cancelActiveSession();
+      }
+      if (this.state !== "idle") {
+        this.restoreAll();
+      }
     }
 
     // If switching from another target language, restore originals first
@@ -507,11 +516,10 @@ export class PageTranslationController {
           this.detachVisibilityListener();
           this.detachRouteListeners();
           this.syncSwKeepalive();
-          this.reportProgressNotification({
+          this.reportTabProgress({
             sessionId,
-            kind: "info",
-            message: "当前页面无需翻译",
-            autoClearMs: 2000
+            status: "info",
+            message: t("statusNoTranslationNeeded")
           });
         } else {
           this.state = "translated";
@@ -538,12 +546,12 @@ export class PageTranslationController {
 
       const startMsg =
         reason === "spa-navigation"
-          ? "页面已切换，重新理解上下文…"
-          : "通读页面上下文与专有名词…";
+          ? t("progressAnalyzingNewPage")
+          : t("progressAnalyzingPage");
       this.overlay.startSession(eager);
-      this.reportProgressNotification({
+      this.reportTabProgress({
         sessionId,
-        kind: "progress",
+        status: "progress",
         message: startMsg,
         progress: 8
       });
@@ -581,18 +589,10 @@ export class PageTranslationController {
       const reportTranslateProgress = () => {
         if (token !== this.runToken) return;
         const doneSoFar = succeededBlocks + failedBlocks;
-        const glossaryPrefix =
-          brief.glossary.length > 0 && doneSoFar === 0
-            ? `已确认 ${brief.glossary.length} 个术语 · `
-            : "";
-        const message =
-          totalBlocks > 0
-            ? `${glossaryPrefix}翻译为${targetLanguageLabel} (${doneSoFar}/${totalBlocks})`
-            : `正在翻译为${targetLanguageLabel}…`;
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId,
-          kind: "progress",
-          message,
+          status: "progress",
+          message: t("progressTranslatingTo", targetLanguageLabel),
           progress: computeTranslationProgress(doneSoFar, totalBlocks, "initial")
         });
       };
@@ -650,24 +650,24 @@ export class PageTranslationController {
 
       const remainingDeferred = this.countDeferredBlocks();
       if (failedBlocks > 0) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId,
-          kind: "warning",
-          message: `已翻译 ${succeededBlocks}/${totalBlocks}（${failedBlocks} 处未译出）`,
+          status: "warning",
+          message: t("statusPartialFailure"),
           progress: 100
         });
       } else if (remainingDeferred > 0) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId,
-          kind: "done",
-          message: `已翻译当前视口（滚动自动译剩余 ${remainingDeferred} 处）`,
+          status: "done",
+          message: t("statusScrollForMore"),
           progress: 100
         });
       } else {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId,
-          kind: "done",
-          message: `已翻译为${targetLanguageLabel}`,
+          status: "done",
+          message: t("popupDoneTitle", targetLanguageLabel),
           progress: 100
         });
       }
@@ -698,44 +698,89 @@ export class PageTranslationController {
       }
       this.syncSwKeepalive();
       const msg = error instanceof Error ? error.message : String(error);
-      this.reportProgressNotification({
+      this.reportTabProgress({
         sessionId: `${sessionId}:error`,
-        kind: "error",
-        message: msg,
-        autoClearMs: 6000
+        status: "error",
+        message: msg
       });
     }
   }
 
-  handleContextProgress(sessionId: string, stage: ContextProgressStage): void {
-    if (this.state !== "translating" || this.activeSessionId !== sessionId) return;
-    this.overlay.setStage(stage);
-  }
-
-  private reportProgressNotification(params: {
-    sessionId: string;
-    kind: ProgressNotificationKind;
-    title?: string;
-    message: string;
-    progress?: number;
-    autoClearMs?: number;
-  }): void {
-    if (window !== window.top) return;
-    const signature = `${params.sessionId}|${params.kind}|${params.title ?? ""}|${params.message}|${params.progress ?? ""}`;
-    if (params.kind === "progress" && signature === this.lastNotificationSignature) {
+  handleCancel(): void {
+    if (this.state === "translating") {
+      this.cancelActiveSession();
+      this.restoreAll();
       return;
     }
-    this.lastNotificationSignature = signature;
+    if (this.state !== "idle") {
+      this.restoreAll();
+      return;
+    }
+    this.clearTabProgress();
+  }
+
+  handleRestoreOriginal(): void {
+    if (this.state === "translating") {
+      this.cancelActiveSession();
+    }
+    this.restoreAll();
+  }
+
+  handleContextProgress(
+    sessionId: string,
+    stage: ContextProgressStage,
+    terms?: string[]
+  ): void {
+    if (this.state !== "translating" || this.activeSessionId !== sessionId) return;
+    this.overlay.setStage(stage, terms);
+    this.progressIndicator.update({
+      status: "progress",
+      progress: contextStageToProgress(stage)
+    });
+  }
+
+  private reportTabProgress(params: {
+    sessionId: string;
+    status: Exclude<TabProgressStatus, "idle">;
+    message: string;
+    progress?: number;
+  }): void {
+    if (window !== window.top) return;
+    const signature = `${params.sessionId}|${params.status}|${this.state}|${params.message}|${params.progress ?? ""}`;
+    if (params.status === "progress" && signature === this.lastProgressSignature) {
+      return;
+    }
+    this.lastProgressSignature = signature;
+
+    this.progressIndicator.update({
+      status: params.status,
+      progress: params.progress
+    });
+
     if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
     void chrome.runtime
       .sendMessage({
-        type: "REPORT_PROGRESS_NOTIFICATION",
+        type: "REPORT_TAB_PROGRESS",
         sessionId: params.sessionId,
-        kind: params.kind,
-        title: params.title,
+        status: params.status,
         message: params.message,
         progress: params.progress,
-        autoClearMs: params.autoClearMs
+        pageState: this.state,
+        ...(this.activeLanguage ? { targetLanguage: this.activeLanguage } : {}),
+        ...(this.activeLanguageLabel ? { targetLanguageLabel: this.activeLanguageLabel } : {})
+      } as BackgroundRequest)
+      .catch(() => {});
+  }
+
+  private clearTabProgress(sessionId?: string): void {
+    if (window !== window.top) return;
+    this.lastProgressSignature = "";
+    this.progressIndicator.reset();
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    void chrome.runtime
+      .sendMessage({
+        type: "CLEAR_TAB_PROGRESS",
+        ...(sessionId ? { sessionId } : {})
       } as BackgroundRequest)
       .catch(() => {});
   }
@@ -851,6 +896,7 @@ export class PageTranslationController {
     this.runToken++;
     this.wakeVisibilityWaiters();
     this.overlay.destroy();
+    this.progressIndicator.reset();
     this.clearLazyBlocks();
 
     if (this.mutationTimer) {
@@ -1101,11 +1147,10 @@ export class PageTranslationController {
         this.lastBriefRecoveryFailureAt = Date.now();
         if (token === this.runToken) {
           const msg = error instanceof Error ? error.message : String(error);
-          this.reportProgressNotification({
+          this.reportTabProgress({
             sessionId: `${sessionId}:brief_recovery_error`,
-            kind: "error",
-            message: msg,
-            autoClearMs: 5000
+            status: "error",
+            message: msg
           });
         }
         return null;
@@ -1320,10 +1365,10 @@ export class PageTranslationController {
       let succeeded = 0;
       let failed = 0;
 
-      this.reportProgressNotification({
+      this.reportTabProgress({
         sessionId: noticeSessionId,
-        kind: "progress",
-        message: `继续翻译视口内容 (0/${total})`,
+        status: "progress",
+        message: t("progressTranslatingMore"),
         progress: computeTranslationProgress(0, total, "incremental")
       });
 
@@ -1339,10 +1384,10 @@ export class PageTranslationController {
           total += ev.addedTotal ?? 0;
           done = succeeded + failed;
           if (token === this.runToken) {
-            this.reportProgressNotification({
+            this.reportTabProgress({
               sessionId: noticeSessionId,
-              kind: "progress",
-              message: `继续翻译视口内容 (${done}/${total})`,
+              status: "progress",
+              message: t("progressTranslatingMore"),
               progress: computeTranslationProgress(done, total, "incremental")
             });
           }
@@ -1368,24 +1413,24 @@ export class PageTranslationController {
 
       const remaining = this.countDeferredBlocks();
       if (failed > 0) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: noticeSessionId,
-          kind: "warning",
-          message: `已译 ${succeeded}/${total}（${failed} 处未译出）`,
+          status: "warning",
+          message: t("statusPartialFailure"),
           progress: 100
         });
       } else if (remaining > 0) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: noticeSessionId,
-          kind: "done",
-          message: `已译当前视口（剩余 ${remaining} 处待滚动）`,
+          status: "done",
+          message: t("statusScrollForMore"),
           progress: 100
         });
       } else {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: noticeSessionId,
-          kind: "done",
-          message: `已全部翻译为${this.activeLanguageLabel || "目标语言"}`,
+          status: "done",
+          message: t("popupDoneTitle", this.activeLanguageLabel || t("targetLanguageFallback")),
           progress: 100
         });
       }
@@ -1782,11 +1827,10 @@ export class PageTranslationController {
     if (transportState.failedCount > 0) {
       onProgress?.({ succeeded: 0, failed: transportState.failedCount });
       if (transportState.error) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: `${sessionId}:transport_error`,
-          kind: "error",
-          message: transportState.error.message,
-          autoClearMs: 6000
+          status: "error",
+          message: transportState.error.message
         });
       }
     }
@@ -2646,11 +2690,11 @@ export class PageTranslationController {
   private notifyDynamicBudgetReached(): void {
     if (this.dynamicBudgetNotified) return;
     this.dynamicBudgetNotified = true;
-    this.reportProgressNotification({
+    this.reportTabProgress({
       sessionId: `${this.activeSessionId ?? "ycr"}:budget`,
-      kind: "info",
-      message: "动态内容较多，已暂停自动续译（切换页面或右键可继续）",
-      autoClearMs: 4000
+      status: "done",
+      message: t("statusDynamicPaused"),
+      progress: 100
     });
   }
 
@@ -2684,10 +2728,10 @@ export class PageTranslationController {
           dynamicDone += ev.succeeded + ev.failed;
           if (dynamicTotal > 0 && token === this.runToken) {
             this.overlay.setStage("translating");
-            this.reportProgressNotification({
+            this.reportTabProgress({
               sessionId: noticeSessionId,
-              kind: "progress",
-              message: `翻译新内容 (${dynamicDone}/${dynamicTotal})`,
+              status: "progress",
+              message: t("progressTranslatingDynamic"),
               progress: computeTranslationProgress(dynamicDone, dynamicTotal, "incremental")
             });
           }
@@ -2698,17 +2742,17 @@ export class PageTranslationController {
 
       this.overlay.complete();
       if (result.failed > 0) {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: noticeSessionId,
-          kind: "warning",
-          message: `新内容已译 ${result.succeeded}/${dynamicTotal}`,
+          status: "warning",
+          message: t("statusPartialDynamicFailure"),
           progress: 100
         });
       } else {
-        this.reportProgressNotification({
+        this.reportTabProgress({
           sessionId: noticeSessionId,
-          kind: "done",
-          message: "新内容已翻译",
+          status: "done",
+          message: t("popupDoneTitle", this.activeLanguageLabel || t("targetLanguageFallback")),
           progress: 100
         });
       }
@@ -2817,5 +2861,6 @@ export class PageTranslationController {
     this.activeCacheKey = undefined;
     this.activeIdentityScope = null;
     this.activeRouteUrl = null;
+    this.clearTabProgress();
   }
 }

@@ -1,70 +1,121 @@
-# YouCanRead
+<div align="center">
+  <img src="public/icons/logo.svg" alt="YouCanRead logo" width="84" height="84" />
+  <h1>YouCanRead</h1>
+  <p><strong>Context-aware LLM webpage translation for Chrome &amp; Edge — powered by GitHub Copilot, zero layout shift, and zero intrusive popups.</strong></p>
 
-基于大语言模型、全文上下文分析与自动联网知识检索的原生体验网页翻译浏览器插件（Chrome / Edge Manifest V3）。
+  <p>
+    <a href="https://github.com/Sneezry/YouCanRead/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sneezry/YouCanRead/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/Sneezry/YouCanRead/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sneezry/YouCanRead/release.yml?label=Release" alt="Release Status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/manifest-v3-8b5cf6.svg" alt="Manifest V3" />
+  </p>
 
-## 设计特性
+  <p><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+</div>
 
-- **极简原生入口**：仅提供一个浏览器右键菜单入口，显示为 **`YouCanRead：翻译为xx`**（无悬浮球、无工具栏弹窗）。再次点击即可一键无损恢复原文。
-- **极简设置页**：所有配置均位于浏览器插件设置页（Options），包含：
-  1. **登录 GitHub**（采用 OAuth Device Flow，直接复用 GitHub Copilot 订阅或 GitHub Models，无需本地代理或手动配置 API Key）
-  2. **设置大语言模型**（自动拉取当前账号可用模型列表，支持 `/chat/completions` 与 `/responses` 双接口）
-  3. **设置目标语言**（切换后即时更新右键菜单名称）
-  4. **翻译进度通知**（可选开启 Chrome 原生带进度条系统通知显示翻译进度与状态提示，默认关闭）
-- **上下文感知 + 自动网络检索**：
-  - 翻译前自动提取整页标题、目录层级、正文章节与专有名词候选，生成页面背景摘要与术语表。
-  - 当页面涉及游戏专有名词、角色/Boss、技能、装备、作品名、地名或小众专业术语时，自动调用 Wikidata / Wikipedia 跨语言词条与网页搜索核实官方通用译名，确保全文译名统一准确。
-- **不破坏网页排版**：
-  - 仅原地更新文本节点（`Text.nodeValue`）、输入框 `placeholder` 与页面标题，**不新增、移动或删除任何 DOM 元素节点**，保护 React/Vue 等现代框架虚拟 DOM 与 Flexbox/Grid 布局。
-  - 自动跳过代码块（`<code>`/`<pre>`）、按键标识（`<kbd>`）、数学公式、可编辑区域、图标字体（Material Icons / FontAwesome 等）与 `translate="no"` 区域。
-  - 保留行内 `<a>`/`<strong>`/`<em>` 链接与样式结构，并支持跨 Shadow DOM、iframe 及 SPA 动态加载内容的无损翻译与还原。
-- **无侵入正文高亮 + 可选 Chrome 原生进度通知**：
-  - 结合 Chromium 原生 CSS Custom Highlight API 与隔离在闭源 Shadow DOM 中的整页 Canvas 扫描层，直接沿着正文行框展示「上下文分析 → 联网核实译名 → 逐段流光翻译 → 完成淡出」视觉反馈，页面内不插入任何进度条或悬浮文字提示框，结束后自动清理全部痕迹。
-  - 如需查看详细阶段与百分比进度，可在插件设置中开启 **翻译进度通知**，通过 Chrome 原生 `notifications`（`type: "progress"`）系统通知展示实时进度（默认关闭）。
-- **Token 消耗统计与独立详情页**：
-  - 自动采集 GitHub Copilot（兼容 `/chat/completions`、`/responses` 及缓存命中 / 推理 token 字段）返回的真实 token 消耗数据，持久化保存在本地。
-  - 在选项页直接查看累计汇总与按模型统计，并可点击进入独立的 **Token 消耗详情页**（`usage.html`），按模型、站点、关键词筛选并展开查看每个网页的上下文分析/正文翻译分阶段消耗、各模型分布及最近翻译记录，支持 JSON 导出。
-- **成本可控与 SPA 路由感知**：
-  - 长页面自动启用视口驱动懒翻译（先译首屏 ±1.5 屏，滚动时自动续译），并合并标题/占位符到首批、放大后续批次、按 Batch-1 预热与确定性术语排序提升服务端 KV Cache 命中率。
-  - 内置后台标签页暂停、高频动态节点（行情/计时器）防抖熔断、单路由动态续译预算上限，以及基于三层 DOM 身份指纹（`exactId` → `structuralId` → `contentId`）的译文缓存：悬浮菜单、气泡卡片、富文本 `<tN>` 槽位与长提示在卸载/重新挂载、临时 ID/坐标变化或隐藏属性切换时，可在绘制前通过微任务零延迟精准复用缓存（含同词多义消歧与 `chrome.storage.session` 路由/同源 UI 持久化），不消耗额外动态预算与请求。
-  - 零额外权限监听 SPA 虚拟路由变化：锚点与排序/筛选参数保持当前上下文，路径或核心内容参数变化时自动中止旧请求、等待新页面挂载后重新载入上下文并续译；F5 刷新页面保持不自动翻译。
+## About
 
-## 构建与安装
+Most browser translation extensions break modern web layouts, mistranslate domain-specific proper nouns, or clutter pages with floating widgets and system notifications.
 
-### 1. 构建插件
+**YouCanRead** reads the page's full context first, verifies unfamiliar proper nouns and terminology against Wikidata, Wikipedia, and web search, and updates text nodes strictly **in place** using your GitHub Copilot subscription (or GitHub Models)—so React/Vue DOM trees, Flexbox/Grid layouts, and reading flow stay untouched.
 
-使用 [Bun](https://bun.sh/)（无需额外安装依赖）：
+## Features
+
+| Capability | What it does |
+| --- | --- |
+| **3-Stage Context-Aware Translation** | Extracts visible page structure → resolves domain terms & proper nouns via Wikidata / Wikipedia / DuckDuckGo → translates in viewport-prioritized batches. |
+| **Zero Layout Shift** | Mutates only `Text.nodeValue`, `placeholder`, and `document.title` in place. Preserves `<a>`, `<strong>`, `<em>` via `<tN>` slots and skips code blocks, `<kbd>`, math, editable areas, and icon fonts. |
+| **Non-Intrusive Progress & Visuals** | Animated blue-purple 2px top viewport bar, dynamic tab favicon ring, per-tab action badge + popup, localized light-strip radar scan, and on-page term highlights—all isolated in closed Shadow DOM with zero `chrome.notifications`. |
+| **Direct GitHub Login** | Uses GitHub OAuth Device Flow (`read:user`) directly with GitHub Copilot (`/chat/completions` & `/responses`) or GitHub Models. No local proxy or manual API keys. |
+| **Cost Control & Smart Caching** | Viewport-lazy scrolling translation, server-side KV cache optimization, 3-tier DOM identity cache for SPA hover menus, and capacity-only persistent LRU cache (default 50 MB; never proactively purged while under cap). |
+| **Token Usage Analytics** | Tracks real prompt, output, cached-input, and reasoning tokens per model and per page stage, with JSON export on the dedicated Usage page. |
+| **System-Synced i18n** | Follows your browser UI language automatically (`en`, `zh_CN`, `zh_TW`) and translates into 12 target languages. |
+
+## Quick Start
+
+### Option 1: Install from GitHub Releases
+
+1. Download the latest `youcanread-v*.zip` from [GitHub Releases](https://github.com/Sneezry/YouCanRead/releases) and unzip it.
+2. Open `chrome://extensions/` (or `edge://extensions/`) and enable **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder.
+
+### Option 2: Build from Source
+
+Requires [Bun](https://bun.sh/) (zero runtime dependencies) or Node.js 22+:
 
 ```bash
+git clone https://github.com/Sneezry/YouCanRead.git
+cd YouCanRead
 bun run build
 ```
 
-或使用 Node.js + npm：
+> Prefer Node.js? Run `npm install && npm run build:node`.
 
-```bash
-npm install
-npm run build:node
+Load the generated `dist/` folder via **Load unpacked** in `chrome://extensions/`.
+
+## Usage
+
+1. **Sign in & pick preferences:** Open the extension **Options** page (click the toolbar icon → Settings, or right-click any page → `YouCanRead: Translate to ...` on first run):
+   - Sign in with **GitHub** (copy the one-time device code and authorize).
+   - Pick your preferred **LLM model** from the models available on your account.
+   - Choose your **target language** (defaults to your browser UI language).
+2. **Translate any page:** Right-click on a page and select **`YouCanRead: Translate to <Language>`**, or click the YouCanRead toolbar icon.
+3. **Cancel or restore losslessly:** Click the context menu item again—or use the toolbar popup—to cancel mid-translation or restore original text cleanly.
+
+## How It Works
+
+```mermaid
+flowchart LR
+  A["1. DOM Extraction\nIn-place text & <tN> slots\n+ light-strip radar scan"] --> B["2. Context & Terms\nPage brief + Wikidata / Wiki / DDG\n+ on-page term highlights"]
+  B --> C["3. Batched Translation\nViewport-first + KV cache hints\n+ 3-tier identity & LRU cache"]
 ```
 
-构建产物输出在 `dist/` 目录。
+For full technical details (MV3 Service Worker keepalive, 3-tier DOM identity fingerprinting, capacity-only persistent cache, SPA virtual routing, and closed Shadow DOM geometry), see [`docs/architecture.md`](docs/architecture.md).
 
-### 2. 加载到 Chrome / Edge
+## AI-Native Repository
 
-1. 打开 `chrome://extensions/`（或 `edge://extensions/`）。
-2. 开启右上角 **开发者模式**。
-3. 点击 **加载已解压的扩展程序**，选择本项目的 `dist/` 目录。
+YouCanRead is structured as an **AI-native** codebase so both human developers and coding agents (GitHub Copilot, Claude Code, Codex, etc.) share one authoritative engineering contract:
 
-### 3. 配置与使用
+| File | Role |
+| --- | --- |
+| [`AGENTS.md`](AGENTS.md) | Canonical project map, commands, and non-negotiable architecture invariants |
+| [`.github/copilot-instructions.md`](.github/copilot-instructions.md) | Repository-wide GitHub Copilot custom instructions |
+| [`.github/instructions/`](.github/instructions/) | Path-scoped rules for `src/content/`, `public/_locales/`, and extension UI/assets |
+| [`.github/workflows/copilot-setup-steps.yml`](.github/workflows/copilot-setup-steps.yml) | Preinstalled Bun + Node environment for GitHub Copilot cloud agent |
 
-1. 在扩展程序管理页点击 YouCanRead 的 **详细信息 → 扩展程序选项**（或直接右键任意网页点击 `YouCanRead：翻译为简体中文` 自动跳转）。
-2. 在设置页完成配置：
-   - **1. 登录 GitHub**：点击「登录 GitHub」，复制授权码并前往 GitHub 完成设备授权。
-   - **2. 设置大语言模型**：从账号可用模型中选择偏好的翻译模型。
-   - **3. 设置目标语言**：选择需要翻译成的目标语言。
-   - **4. 翻译进度通知**（可选，默认关闭）：按需开启 Chrome 原生带进度条的系统通知。
-3. 在任意外文网页点击右键 → 选择 **`YouCanRead：翻译为xx`** 即可开始翻译；再次点击同一菜单项可恢复原文。
-
-## 测试
+## Development
 
 ```bash
-bun test
+bun install         # Install devDependencies (TypeScript, esbuild, Chrome types)
+bun run typecheck   # Strict TypeScript validation (tsc --noEmit)
+bun test            # Run full unit test suite
+bun run build       # Build production extension to dist/
+bun run icons       # Regenerate PNG icons from public/icons/logo.svg
+bun run package     # Validate MV3 manifest & create deterministic release/*.zip + .sha256
 ```
+
+## CI & Automated Releases
+
+- **Continuous Integration ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs `typecheck`, `bun test`, dual Bun + esbuild builds, MV3 packaging validation, and uploads preview `.zip` artifacts on every push/PR to `main`.
+- **Automated Releases ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Triggered by pushing a version tag (`v*`, e.g. `v0.2.0`) or manually via **Run workflow** (`publish`, `staged`, or `draft_only`).
+  1. Synchronize `version` in `package.json` and `public/manifest.json`.
+  2. Push `git tag v0.2.0 && git push origin v0.2.0` to verify, package, create the GitHub Release (`.zip` + `.sha256`), and publish via **Chrome Web Store API v2**.
+  3. Configure store publishing in repository Secrets/Variables or the `chrome-web-store` Environment (skipped safely when unconfigured):
+     - Identifiers: `CHROME_PUBLISHER_ID`, `CHROME_EXTENSION_ID`
+     - Auth (choose one): `CHROME_SERVICE_ACCOUNT_JSON` *(recommended)*, or `CHROME_CLIENT_ID` + `CHROME_CLIENT_SECRET` + `CHROME_REFRESH_TOKEN`
+
+## Privacy & Security
+
+- **No YouCanRead backend or telemetry:** Page text is sent directly from your browser to GitHub Copilot / GitHub Models (and proper-noun candidates to Wikidata/Wikipedia/DuckDuckGo) only when you explicitly trigger translation.
+- Full permission & data-flow breakdown: [`PRIVACY.md`](PRIVACY.md)
+- Vulnerability reporting & security controls: [`SECURITY.md`](SECURITY.md)
+
+## Contributing
+
+Contributions from humans and AI agents are welcome! Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) before opening a pull request.
+
+## License
+
+YouCanRead is licensed under the [MIT License](LICENSE).
+
+

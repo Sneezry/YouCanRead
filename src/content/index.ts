@@ -19,14 +19,27 @@ if (!window.__youCanReadController) {
         message.targetLanguage,
         message.targetLanguageLabel,
         message.sessionId,
-        message.modelId
+        message.modelId,
+        message.mode ?? "toggle"
       );
       sendResponse({ ok: true });
       return;
     }
 
+    if (message.type === "CANCEL_PAGE_TRANSLATION") {
+      controller.handleCancel();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.type === "RESTORE_PAGE_ORIGINAL") {
+      controller.handleRestoreOriginal();
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (message.type === "CONTEXT_PROGRESS") {
-      controller.handleContextProgress(message.sessionId, message.stage);
+      controller.handleContextProgress(message.sessionId, message.stage, message.terms);
       sendResponse({ ok: true });
     }
   });

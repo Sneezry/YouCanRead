@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a translation, layout, visual overlay, or authentication issue
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and what you expected instead.
+    validations:
+      required: true
+
+  - type: input
+    id: url
+    attributes:
+      label: Affected page URL
+      placeholder: https://example.com/article
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & extension version
+      placeholder: Chrome 134 / YouCanRead v0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: model_and_lang
+    attributes:
+      label: Model & target language
+      placeholder: gpt-4.1 / Simplified Chinese (zh-CN)
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the affected URL
+        2. Trigger YouCanRead from context menu or popup
+        3. Observe ...
+    validations:
+      required: true

@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { getTargetLanguage } from "../shared/languages.js";
 import type {
   BatchTranslatePayload,
@@ -139,7 +140,7 @@ export async function translateBatch(
 
   const parsed = extractJsonObject(res.content);
   if (!parsed) {
-    throw new Error("模型返回的翻译结果不是有效的 JSON 格式");
+    throw new Error(t("errorInvalidTranslationJson"));
   }
 
   const output: Record<string, string> = {};

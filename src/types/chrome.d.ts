@@ -132,6 +132,14 @@ declare namespace chrome {
       url?: string;
       title?: string;
       active?: boolean;
+      windowId?: number;
+    }
+
+    interface QueryInfo {
+      active?: boolean;
+      currentWindow?: boolean;
+      lastFocusedWindow?: boolean;
+      windowId?: number;
     }
 
     interface TabChangeInfo {
@@ -139,6 +147,14 @@ declare namespace chrome {
       url?: string;
     }
 
+    interface TabActiveInfo {
+      tabId: number;
+      windowId: number;
+    }
+
+    const onActivated: {
+      addListener(callback: (activeInfo: TabActiveInfo) => void): void;
+    };
     const onRemoved: {
       addListener(callback: (tabId: number) => void): void;
     };
@@ -146,7 +162,17 @@ declare namespace chrome {
       addListener(callback: (tabId: number, changeInfo: TabChangeInfo, tab: Tab) => void): void;
     };
 
+    function query(queryInfo: QueryInfo): Promise<Tab[]>;
     function sendMessage<T = any>(tabId: number, message: any): Promise<T>;
+  }
+
+  namespace windows {
+    const WINDOW_ID_NONE: number;
+    const onFocusChanged:
+      | {
+          addListener(callback: (windowId: number) => void): void;
+        }
+      | undefined;
   }
 
   namespace scripting {
@@ -164,40 +190,34 @@ declare namespace chrome {
     function executeScript(injection: ScriptInjection): Promise<unknown[]>;
   }
 
-  namespace notifications {
-    type TemplateType = "basic" | "image" | "list" | "progress";
-
-    interface NotificationOptions {
-      type?: TemplateType;
-      iconUrl?: string;
-      title?: string;
-      message?: string;
-      progress?: number;
-      silent?: boolean;
-      requireInteraction?: boolean;
+  namespace action {
+    interface BadgeTextDetails {
+      text?: string;
+      tabId?: number;
     }
 
-    interface NotificationCreateOptions extends NotificationOptions {
-      type: TemplateType;
-      iconUrl: string;
+    interface BadgeColorDetails {
+      color: string | [number, number, number, number];
+      tabId?: number;
+    }
+
+    interface TitleDetails {
       title: string;
-      message: string;
+      tabId?: number;
     }
 
-    const onClosed: {
-      addListener(callback: (notificationId: string, byUser: boolean) => void): void;
-    };
+    function setBadgeText(details: BadgeTextDetails): Promise<void>;
+    function setBadgeBackgroundColor(details: BadgeColorDetails): Promise<void>;
+    const setBadgeTextColor: ((details: BadgeColorDetails) => Promise<void>) | undefined;
+    function setTitle(details: TitleDetails): Promise<void>;
+  }
 
-    function create(
-      notificationId: string,
-      options: NotificationCreateOptions,
-      callback?: (notificationId: string) => void
-    ): void;
-    function update(
-      notificationId: string,
-      options: NotificationOptions,
-      callback?: (wasUpdated: boolean) => void
-    ): void;
-    function clear(notificationId: string, callback?: (wasCleared: boolean) => void): void;
+  namespace i18n {
+    function getMessage(
+      messageName: string,
+      substitutions?: string | string[]
+    ): string;
+    function getUILanguage(): string;
+    function getAcceptLanguages(callback?: (languages: string[]) => void): Promise<string[]> | void;
   }
 }

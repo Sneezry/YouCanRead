@@ -42,17 +42,16 @@ export const PERSISTENT_CACHE_DB_NAME = "youcanread_persistent_cache_v1";
 export const PERSISTENT_CACHE_DB_VERSION = 1;
 export const CACHE_PROMPT_VERSION = "v1";
 
-export const ROUTE_BUNDLE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
-export const ORIGIN_UI_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-export const CONTENT_INDEX_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
-export const BRIEF_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const ORIGIN_GLOSSARY_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-
 export const SLIDING_REFRESH_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const PERIODIC_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
-export const EVICT_HIGH_WATERMARK = 0.92;
-export const EVICT_LOW_WATERMARK = 0.8;
+// Capacity-only eviction: never evict while totalBytes <= maxBytes.
+// Once exceeded, reclaim via LRU down to 85% of the cap to avoid write thrashing.
+export const EVICT_HIGH_WATERMARK = 1;
+export const EVICT_LOW_WATERMARK = 0.85;
+
+// Stored in IndexedDB's legacy `expiresAt` field to preserve v1 schema compatibility
+// without triggering time-based expiration.
+const NO_EXPIRY_TIMESTAMP = Number.MAX_SAFE_INTEGER;
 
 export const MAX_ROUTE_BUNDLE_ENTRIES = 1200;
 export const MAX_ORIGIN_UI_BUNDLE_ENTRIES = 600;
@@ -120,13 +119,13 @@ export interface CacheEvictCandidate {
 export interface PersistentCacheDriver {
   getBundle(key: string): Promise<StoredBundleRecord | null>;
   putBundle(record: StoredBundleRecord): Promise<StoredMetaRecord>;
-  touchBundle(key: string, lastUsedAt: number, expiresAt: number): Promise<void>;
+  touchBundle(key: string, lastUsedAt: number): Promise<void>;
   deleteBundle(key: string): Promise<void>;
 
   getContentMany(keys: string[]): Promise<Array<StoredContentRecord | null>>;
   putContentMany(records: StoredContentRecord[]): Promise<StoredMetaRecord>;
   touchContentMany(
-    updates: Array<{ key: string; lastUsedAt: number; expiresAt: number }>,
+    updates: Array<{ key: string; lastUsedAt: number }>,
     hitDelta: number,
     savedCharsDelta: number
   ): Promise<void>;
@@ -136,13 +135,10 @@ export interface PersistentCacheDriver {
   getMeta(): Promise<StoredMetaRecord>;
   markCleanupAt(timestamp: number): Promise<void>;
 
-  sweepExpiredBatch(
-    now: number,
-    maxPerStore: number
-  ): Promise<{ deletedCount: number; hasMore: boolean; meta: StoredMetaRecord }>;
   evictLruBatch(
     targetBytesToFree: number,
-    maxPerStore: number
+    maxPerStore: number,
+    now?: number
   ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }>;
   clearAll(): Promise<StoredMetaRecord>;
 }
@@ -566,7 +562,7 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
     return resultMeta;
   }
 
-  async touchBundle(key: string, lastUsedAt: number, expiresAt: number): Promise<void> {
+  async touchBundle(key: string, lastUsedAt: number): Promise<void> {
     const db = await this.openDb();
     const tx = db.transaction(BUNDLES_STORE, "readwrite");
     const store = tx.objectStore(BUNDLES_STORE);
@@ -575,7 +571,6 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
       const rec = req.result as StoredBundleRecord | undefined;
       if (!rec) return;
       rec.lastUsedAt = Math.max(rec.lastUsedAt, lastUsedAt);
-      rec.expiresAt = Math.max(rec.expiresAt, expiresAt);
       store.put(rec);
     };
     await idbTxComplete(tx);
@@ -705,7 +700,7 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
   }
 
   async touchContentMany(
-    updates: Array<{ key: string; lastUsedAt: number; expiresAt: number }>,
+    updates: Array<{ key: string; lastUsedAt: number }>,
     hitDelta: number,
     savedCharsDelta: number
   ): Promise<void> {
@@ -721,7 +716,6 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
         const rec = req.result as StoredContentRecord | undefined;
         if (!rec) return;
         rec.lastUsedAt = Math.max(rec.lastUsedAt, u.lastUsedAt);
-        rec.expiresAt = Math.max(rec.expiresAt, u.expiresAt);
         store.put(rec);
       };
     }
@@ -826,117 +820,10 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
     await idbTxComplete(tx);
   }
 
-  async sweepExpiredBatch(
-    now: number,
-    maxPerStore: number
-  ): Promise<{ deletedCount: number; hasMore: boolean; meta: StoredMetaRecord }> {
-    const db = await this.openDb();
-    const tx = db.transaction([BUNDLES_STORE, CONTENT_STORE, META_STORE], "readwrite");
-    const bundleStore = tx.objectStore(BUNDLES_STORE);
-    const contentStore = tx.objectStore(CONTENT_STORE);
-    const metaStore = tx.objectStore(META_STORE);
-
-    let deletedBundles = 0;
-    let deletedContent = 0;
-    let hasMoreBundles = false;
-    let hasMoreContent = false;
-    let bytesFreed = 0;
-    let rawBytesFreed = 0;
-    const kindDeletes: Record<BundleKind, number> = {
-      route: 0,
-      "origin-ui": 0,
-      brief: 0,
-      glossary: 0
-    };
-    let finalMeta = createEmptyMeta(now);
-
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("sweepExpiredBatch failed"));
-      tx.onabort = () => reject(tx.error ?? new Error("sweepExpiredBatch aborted"));
-
-      let pending = 3;
-      let metaRaw: StoredMetaRecord | undefined;
-
-      const finish = () => {
-        if (--pending > 0) return;
-        const meta = normalizeMeta(metaRaw);
-        meta.totalBytes = Math.max(0, meta.totalBytes - bytesFreed);
-        meta.totalRawBytes = Math.max(0, meta.totalRawBytes - rawBytesFreed);
-        meta.bundleCount = Math.max(0, meta.bundleCount - deletedBundles);
-        meta.contentEntryCount = Math.max(0, meta.contentEntryCount - deletedContent);
-        applyBundleKindDelta(meta, "route", -kindDeletes.route);
-        applyBundleKindDelta(meta, "origin-ui", -kindDeletes["origin-ui"]);
-        applyBundleKindDelta(meta, "brief", -kindDeletes.brief);
-        applyBundleKindDelta(meta, "glossary", -kindDeletes.glossary);
-        meta.lastCleanupAt = now;
-        if (deletedBundles > 0 || deletedContent > 0) {
-          meta.updatedAt = now;
-        }
-        finalMeta = meta;
-        metaStore.put(meta);
-      };
-
-      const metaReq = metaStore.get(META_RECORD_KEY);
-      metaReq.onsuccess = () => {
-        metaRaw = metaReq.result as StoredMetaRecord | undefined;
-        finish();
-      };
-
-      const range = IDBKeyRange.upperBound(now);
-
-      const bundleCursorReq = bundleStore.index("by_expiresAt").openCursor(range);
-      bundleCursorReq.onsuccess = () => {
-        const cursor = bundleCursorReq.result;
-        if (!cursor) {
-          finish();
-          return;
-        }
-        if (deletedBundles >= maxPerStore) {
-          hasMoreBundles = true;
-          finish();
-          return;
-        }
-        const rec = cursor.value as StoredBundleRecord;
-        deletedBundles += 1;
-        bytesFreed += rec.byteSize;
-        rawBytesFreed += rec.rawBytes;
-        kindDeletes[rec.kind] = (kindDeletes[rec.kind] ?? 0) + 1;
-        cursor.delete();
-        cursor.continue();
-      };
-
-      const contentCursorReq = contentStore.index("by_expiresAt").openCursor(range);
-      contentCursorReq.onsuccess = () => {
-        const cursor = contentCursorReq.result;
-        if (!cursor) {
-          finish();
-          return;
-        }
-        if (deletedContent >= maxPerStore) {
-          hasMoreContent = true;
-          finish();
-          return;
-        }
-        const rec = cursor.value as StoredContentRecord;
-        deletedContent += 1;
-        bytesFreed += rec.byteSize;
-        rawBytesFreed += rec.byteSize;
-        cursor.delete();
-        cursor.continue();
-      };
-    });
-
-    return {
-      deletedCount: deletedBundles + deletedContent,
-      hasMore: hasMoreBundles || hasMoreContent,
-      meta: finalMeta
-    };
-  }
-
   async evictLruBatch(
     targetBytesToFree: number,
-    maxPerStore: number
+    maxPerStore: number,
+    now = Date.now()
   ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }> {
     if (targetBytesToFree <= 0) {
       return { deletedCount: 0, freedBytes: 0, meta: await this.getMeta() };
@@ -1007,7 +894,8 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
         meta.bundleCount = Math.max(0, meta.bundleCount - bundleDeletes);
         meta.contentEntryCount = Math.max(0, meta.contentEntryCount - contentDeletes);
         if (deletedCount > 0) {
-          meta.updatedAt = Date.now();
+          meta.lastCleanupAt = now;
+          meta.updatedAt = now;
         }
         finalMeta = meta;
         metaStore.put(meta);
@@ -1105,11 +993,10 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
     return { ...this.meta };
   }
 
-  async touchBundle(key: string, lastUsedAt: number, expiresAt: number): Promise<void> {
+  async touchBundle(key: string, lastUsedAt: number): Promise<void> {
     const rec = this.bundles.get(key);
     if (!rec) return;
     rec.lastUsedAt = Math.max(rec.lastUsedAt, lastUsedAt);
-    rec.expiresAt = Math.max(rec.expiresAt, expiresAt);
   }
 
   async deleteBundle(key: string): Promise<void> {
@@ -1146,7 +1033,7 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
   }
 
   async touchContentMany(
-    updates: Array<{ key: string; lastUsedAt: number; expiresAt: number }>,
+    updates: Array<{ key: string; lastUsedAt: number }>,
     hitDelta: number,
     savedCharsDelta: number
   ): Promise<void> {
@@ -1154,7 +1041,6 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
       const rec = this.content.get(u.key);
       if (!rec) continue;
       rec.lastUsedAt = Math.max(rec.lastUsedAt, u.lastUsedAt);
-      rec.expiresAt = Math.max(rec.expiresAt, u.expiresAt);
     }
     if (hitDelta > 0 || savedCharsDelta > 0) {
       this.meta.hitCount += Math.max(0, hitDelta);
@@ -1189,46 +1075,10 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
     this.meta.lastCleanupAt = Math.max(this.meta.lastCleanupAt, timestamp);
   }
 
-  async sweepExpiredBatch(
-    now: number,
-    maxPerStore: number
-  ): Promise<{ deletedCount: number; hasMore: boolean; meta: StoredMetaRecord }> {
-    let deletedCount = 0;
-    let hasMore = false;
-
-    const expiredBundles = Array.from(this.bundles.values())
-      .filter((r) => r.expiresAt <= now)
-      .sort((a, b) => a.expiresAt - b.expiresAt);
-    if (expiredBundles.length > maxPerStore) hasMore = true;
-    for (const rec of expiredBundles.slice(0, maxPerStore)) {
-      this.bundles.delete(rec.key);
-      this.meta.totalBytes = Math.max(0, this.meta.totalBytes - rec.byteSize);
-      this.meta.totalRawBytes = Math.max(0, this.meta.totalRawBytes - rec.rawBytes);
-      this.meta.bundleCount = Math.max(0, this.meta.bundleCount - 1);
-      applyBundleKindDelta(this.meta, rec.kind, -1);
-      deletedCount += 1;
-    }
-
-    const expiredContent = Array.from(this.content.values())
-      .filter((r) => r.expiresAt <= now)
-      .sort((a, b) => a.expiresAt - b.expiresAt);
-    if (expiredContent.length > maxPerStore) hasMore = true;
-    for (const rec of expiredContent.slice(0, maxPerStore)) {
-      this.content.delete(rec.key);
-      this.meta.totalBytes = Math.max(0, this.meta.totalBytes - rec.byteSize);
-      this.meta.totalRawBytes = Math.max(0, this.meta.totalRawBytes - rec.byteSize);
-      this.meta.contentEntryCount = Math.max(0, this.meta.contentEntryCount - 1);
-      deletedCount += 1;
-    }
-
-    this.meta.lastCleanupAt = now;
-    if (deletedCount > 0) this.meta.updatedAt = now;
-    return { deletedCount, hasMore, meta: { ...this.meta } };
-  }
-
   async evictLruBatch(
     targetBytesToFree: number,
-    maxPerStore: number
+    maxPerStore: number,
+    now = Date.now()
   ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }> {
     if (targetBytesToFree <= 0) {
       return { deletedCount: 0, freedBytes: 0, meta: { ...this.meta } };
@@ -1280,7 +1130,10 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
       }
     }
 
-    if (deletedCount > 0) this.meta.updatedAt = Date.now();
+    if (deletedCount > 0) {
+      this.meta.lastCleanupAt = now;
+      this.meta.updatedAt = now;
+    }
     return { deletedCount, freedBytes, meta: { ...this.meta } };
   }
 
@@ -1366,22 +1219,12 @@ export class PersistentTranslationCache {
 
   // ---- Generic Bundle Read Helper ----
 
-  private async readBundlePayload<T>(
-    key: string,
-    ttlMs: number,
-    maxSizeMb: number
-  ): Promise<T | null> {
+  private async readBundlePayload<T>(key: string, maxSizeMb: number): Promise<T | null> {
     if (this.resolveMaxBytes(maxSizeMb) <= 0) return null;
 
     try {
       const rec = await this.driver.getBundle(key);
       if (!rec) return null;
-
-      const now = this.nowFn();
-      if (rec.expiresAt <= now) {
-        void this.driver.deleteBundle(key).catch(() => {});
-        return null;
-      }
 
       const decoded = await decompressJsonPayload<T>(rec.payload, rec.compressed);
       if (decoded === null) {
@@ -1389,9 +1232,10 @@ export class PersistentTranslationCache {
         return null;
       }
 
-      // Throttled sliding TTL refresh: pure readonly read on hot revisits
+      // Throttled LRU recency refresh: pure readonly read on hot revisits
+      const now = this.nowFn();
       if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
-        void this.driver.touchBundle(key, now, now + ttlMs).catch(() => {});
+        void this.driver.touchBundle(key, now).catch(() => {});
       }
 
       return decoded;
@@ -1408,7 +1252,6 @@ export class PersistentTranslationCache {
   ): Promise<SerializedIdentityCacheEntry[]> {
     const raw = await this.readBundlePayload<unknown>(
       this.makeRouteKey(routeScopeKey),
-      ROUTE_BUNDLE_TTL_MS,
       maxSizeMb
     );
     return decodeIdentityEntries(raw);
@@ -1428,7 +1271,7 @@ export class PersistentTranslationCache {
         const now = this.nowFn();
         const existingRec = await this.driver.getBundle(key);
         let existingEntries: SerializedIdentityCacheEntry[] = [];
-        if (existingRec && existingRec.expiresAt > now) {
+        if (existingRec) {
           const decoded = await decompressJsonPayload<unknown>(
             existingRec.payload,
             existingRec.compressed
@@ -1453,7 +1296,7 @@ export class PersistentTranslationCache {
           entryCount: merged.length,
           updatedAt: now,
           lastUsedAt: now,
-          expiresAt: now + ROUTE_BUNDLE_TTL_MS
+          expiresAt: NO_EXPIRY_TIMESTAMP
         });
 
         await this.maybeMaintainQuota(meta, maxBytes, now);
@@ -1471,7 +1314,6 @@ export class PersistentTranslationCache {
   ): Promise<SerializedIdentityCacheEntry[]> {
     const raw = await this.readBundlePayload<unknown>(
       this.makeOriginUiKey(originScopeKey),
-      ORIGIN_UI_TTL_MS,
       maxSizeMb
     );
     return decodeIdentityEntries(raw);
@@ -1491,7 +1333,7 @@ export class PersistentTranslationCache {
         const now = this.nowFn();
         const existingRec = await this.driver.getBundle(key);
         let existingEntries: SerializedIdentityCacheEntry[] = [];
-        if (existingRec && existingRec.expiresAt > now) {
+        if (existingRec) {
           const decoded = await decompressJsonPayload<unknown>(
             existingRec.payload,
             existingRec.compressed
@@ -1521,7 +1363,7 @@ export class PersistentTranslationCache {
           entryCount: merged.length,
           updatedAt: now,
           lastUsedAt: now,
-          expiresAt: now + ORIGIN_UI_TTL_MS
+          expiresAt: NO_EXPIRY_TIMESTAMP
         });
 
         await this.maybeMaintainQuota(meta, maxBytes, now);
@@ -1566,8 +1408,7 @@ export class PersistentTranslationCache {
       const records = await this.driver.getContentMany(candidates.map((c) => c.key));
       const now = this.nowFn();
       const hits: Record<string, string> = {};
-      const expiredKeys: string[] = [];
-      const toTouch: Array<{ key: string; lastUsedAt: number; expiresAt: number }> = [];
+      const toTouch: Array<{ key: string; lastUsedAt: number }> = [];
       let hitCount = 0;
       let savedChars = 0;
 
@@ -1575,11 +1416,6 @@ export class PersistentTranslationCache {
         const rec = records[i];
         if (!rec) continue;
         const { item, canonical, key } = candidates[i]!;
-
-        if (rec.expiresAt <= now) {
-          expiredKeys.push(key);
-          continue;
-        }
 
         // Exact source & slot-shape verification eliminates hash collision risk completely
         if (
@@ -1595,13 +1431,10 @@ export class PersistentTranslationCache {
         hitCount += 1;
         savedChars += canonical.length + rec.translated.length;
         if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
-          toTouch.push({ key, lastUsedAt: now, expiresAt: now + CONTENT_INDEX_TTL_MS });
+          toTouch.push({ key, lastUsedAt: now });
         }
       }
 
-      if (expiredKeys.length > 0) {
-        void this.driver.deleteContentKeys(expiredKeys).catch(() => {});
-      }
       if (toTouch.length > 0 || hitCount > 0) {
         void this.driver.touchContentMany(toTouch, hitCount, savedChars).catch(() => {});
       }
@@ -1648,7 +1481,7 @@ export class PersistentTranslationCache {
         byteSize: estimateContentRecordBytes(key, canonical, translated),
         updatedAt: entry.updatedAt || now,
         lastUsedAt: now,
-        expiresAt: now + CONTENT_INDEX_TTL_MS
+        expiresAt: NO_EXPIRY_TIMESTAMP
       });
     }
 
@@ -1665,11 +1498,7 @@ export class PersistentTranslationCache {
   // ---- Page Brief & Origin Glossary ----
 
   async getBrief(briefScopeKey: string, maxSizeMb: number): Promise<TranslationBrief | null> {
-    return this.readBundlePayload<TranslationBrief>(
-      this.makeBriefKey(briefScopeKey),
-      BRIEF_TTL_MS,
-      maxSizeMb
-    );
+    return this.readBundlePayload<TranslationBrief>(this.makeBriefKey(briefScopeKey), maxSizeMb);
   }
 
   async putBrief(
@@ -1698,7 +1527,7 @@ export class PersistentTranslationCache {
           entryCount: brief.glossary.length,
           updatedAt: now,
           lastUsedAt: now,
-          expiresAt: now + BRIEF_TTL_MS
+          expiresAt: NO_EXPIRY_TIMESTAMP
         });
         await this.maybeMaintainQuota(meta, maxBytes, now);
       } catch {
@@ -1710,7 +1539,6 @@ export class PersistentTranslationCache {
   async getOriginGlossary(originScopeKey: string, maxSizeMb: number): Promise<GlossaryEntry[]> {
     const res = await this.readBundlePayload<GlossaryEntry[]>(
       this.makeGlossaryKey(originScopeKey),
-      ORIGIN_GLOSSARY_TTL_MS,
       maxSizeMb
     );
     return Array.isArray(res) ? res : [];
@@ -1730,7 +1558,7 @@ export class PersistentTranslationCache {
         const now = this.nowFn();
         const existingRec = await this.driver.getBundle(key);
         let existing: GlossaryEntry[] = [];
-        if (existingRec && existingRec.expiresAt > now) {
+        if (existingRec) {
           const decoded = await decompressJsonPayload<GlossaryEntry[]>(
             existingRec.payload,
             existingRec.compressed
@@ -1765,7 +1593,7 @@ export class PersistentTranslationCache {
           entryCount: mergedList.length,
           updatedAt: now,
           lastUsedAt: now,
-          expiresAt: now + ORIGIN_GLOSSARY_TTL_MS
+          expiresAt: NO_EXPIRY_TIMESTAMP
         });
         await this.maybeMaintainQuota(meta, maxBytes, now);
       } catch {
@@ -1838,9 +1666,10 @@ export class PersistentTranslationCache {
   }
 
   /**
-   * Immediately enforce a new user-configured size cap.
+   * Enforce a user-configured size cap.
    * When set to 0 MB, wipes persisted entries cleanly.
-   * When lowered below current usage, sweeps expired records first, then evicts LRU down to 80% of the cap.
+   * When usage fits within the cap, leaves all cached entries intact.
+   * When usage exceeds the cap, evicts least-recently-used entries down to the low watermark.
    */
   async enforceLimit(maxSizeMb: number): Promise<PersistentCacheStats> {
     const maxBytes = this.resolveMaxBytes(maxSizeMb);
@@ -1858,10 +1687,7 @@ export class PersistentTranslationCache {
     now: number
   ): Promise<void> {
     const highWatermark = Math.floor(maxBytes * EVICT_HIGH_WATERMARK);
-    const needsQuotaSweep = meta.totalBytes > highWatermark;
-    const needsPeriodicCleanup = now - meta.lastCleanupAt >= PERIODIC_CLEANUP_INTERVAL_MS;
-
-    if (!needsQuotaSweep && !needsPeriodicCleanup) return;
+    if (meta.totalBytes <= highWatermark) return;
     await this.runEviction(maxBytes, now);
   }
 
@@ -1873,23 +1699,16 @@ export class PersistentTranslationCache {
 
     const work = (async () => {
       try {
-        // Phase 1: Bounded expired-record sweep via by_expiresAt index
         let meta = await this.driver.getMeta();
-        for (let pass = 0; pass < 16; pass++) {
-          const swept = await this.driver.sweepExpiredBatch(now, 400);
-          meta = swept.meta;
-          if (!swept.hasMore) break;
-        }
-
-        // Phase 2: Dual-watermark LRU eviction across bundles + content_index
         const highWatermark = Math.floor(maxBytes * EVICT_HIGH_WATERMARK);
         const lowWatermark = Math.floor(maxBytes * EVICT_LOW_WATERMARK);
 
+        // Capacity is sufficient: never proactively clean up cached records.
         if (meta.totalBytes <= highWatermark) return;
 
-        for (let pass = 0; pass < 32 && meta.totalBytes > lowWatermark; pass++) {
+        for (let pass = 0; pass < 64 && meta.totalBytes > lowWatermark; pass++) {
           const bytesToFree = meta.totalBytes - lowWatermark;
-          const evicted = await this.driver.evictLruBatch(bytesToFree, 200);
+          const evicted = await this.driver.evictLruBatch(bytesToFree, 400, now);
           meta = evicted.meta;
           if (evicted.deletedCount === 0) break;
         }

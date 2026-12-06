@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import {
   getCachedCopilotSession,
   setCachedCopilotSession,
@@ -72,7 +73,7 @@ export async function requestDeviceCode(
   });
 
   if (!response.ok) {
-    throw new Error(`无法发起 GitHub 登录请求（HTTP ${response.status}）`);
+    throw new Error(t("errorGitHubLoginRequestFailed", response.status));
   }
 
   const data = (await response.json()) as {
@@ -85,7 +86,7 @@ export async function requestDeviceCode(
   };
 
   if (!data.device_code || !data.user_code || !data.verification_uri) {
-    throw new Error(data.error_description || "GitHub 返回了无效的设备授权信息");
+    throw new Error(data.error_description || t("errorGitHubInvalidDeviceResponse"));
   }
 
   return {
@@ -142,7 +143,7 @@ export async function pollDeviceAccessToken(
     });
 
     if (!response.ok) {
-      throw new Error(`轮询 GitHub 授权状态失败（HTTP ${response.status}）`);
+      throw new Error(t("errorGitHubPollFailed", response.status));
     }
 
     const data = (await response.json()) as {
@@ -163,15 +164,17 @@ export async function pollDeviceAccessToken(
         intervalMs = Math.max(intervalMs + 5000, (data.interval ?? 10) * 1000);
         continue;
       case "expired_token":
-        throw new Error("设备授权码已过期，请重新点击登录 GitHub。");
+        throw new Error(t("errorDeviceCodeExpired"));
       case "access_denied":
-        throw new Error("已取消 GitHub 授权。");
+        throw new Error(t("errorGitHubAuthCancelled"));
       default:
-        throw new Error(data.error_description || `GitHub 授权失败：${data.error ?? "未知错误"}`);
+        throw new Error(
+          data.error_description || t("errorGitHubAuthFailed", data.error ?? t("errorUnknown"))
+        );
     }
   }
 
-  throw new Error("等待 GitHub 授权超时，请重试。");
+  throw new Error(t("errorGitHubAuthTimeout"));
 }
 
 export async function fetchGitHubUser(
@@ -186,7 +189,7 @@ export async function fetchGitHubUser(
   });
 
   if (!response.ok) {
-    throw new Error(`获取 GitHub 用户信息失败（HTTP ${response.status}）`);
+    throw new Error(t("errorGitHubUserFetchFailed", response.status));
   }
 
   const data = (await response.json()) as {
@@ -196,7 +199,7 @@ export async function fetchGitHubUser(
   };
 
   if (!data.login) {
-    throw new Error("无法解析 GitHub 用户名");
+    throw new Error(t("errorGitHubUsernameMissing"));
   }
 
   return {
@@ -307,9 +310,7 @@ export async function resolveInferenceSession(
     };
   }
 
-  throw new Error(
-    `当前 GitHub 账号无法访问 Copilot 模型接口（token exchange HTTP ${exchangeRes.status}）。请确认账号已启用 GitHub Copilot 订阅后重新登录。`
-  );
+  throw new Error(t("errorCopilotAccessDenied", exchangeRes.status));
 }
 
 interface RawCopilotModel {
@@ -423,7 +424,7 @@ export async function fetchAvailableModels(
       headers: buildCopilotHeaders(session.token, "user")
     });
     if (!res.ok) {
-      throw new Error(`获取 Copilot 模型列表失败（HTTP ${res.status}）`);
+      throw new Error(t("errorFetchCopilotModelsFailed", res.status));
     }
     const json = await res.json();
     const models = parseCopilotModelsResponse(json);
@@ -439,7 +440,7 @@ export async function fetchAvailableModels(
     }
   });
   if (!res.ok) {
-    throw new Error(`获取 GitHub Models 模型列表失败（HTTP ${res.status}）`);
+    throw new Error(t("errorFetchGitHubModelsFailed", res.status));
   }
   const json = await res.json();
   const models = parseGitHubCatalogModels(json);

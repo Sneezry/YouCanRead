@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dev dependencies
+        run: bun install
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Run unit tests
+        run: bun test
+
+      - name: Verify Node/esbuild build
+        run: npm run build:node
+
+      - name: Build production bundle (Bun)
+        run: bun run build
+
+      - name: Validate and package extension
+        id: package
+        run: node scripts/package.mjs --github-output
+
+      - name: Verify ZIP archive and SHA256
+        env:
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+          SHA256_NAME: ${{ steps.package.outputs.sha256_name }}
+        run: |
+          unzip -t "release/${ZIP_NAME}"
+          (cd release && sha256sum -c "${SHA256_NAME}")
+
+      - name: Upload preview extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youcanread-preview-${{ steps.package.outputs.tag }}
+          path: |
+            release/${{ steps.package.outputs.zip_name }}
+            release/${{ steps.package.outputs.sha256_name }}
+          retention-days: 7
+          if-no-files-found: error

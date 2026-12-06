@@ -2,8 +2,9 @@ import type { TextBlockRole } from "./types.js";
 
 /**
  * User-selectable persistent cache size limits (MB).
- * Upper bound is capped at 200 MB because within 14–30 day TTL windows marginal
- * hit rates plateau while larger IndexedDB/LevelDB stores increase background
+ * Cached translations are retained as long as usage stays within the chosen cap;
+ * oldest unused entries are evicted via LRU only when the cap is exceeded.
+ * Upper bound is capped at 200 MB to avoid excessive IndexedDB/LevelDB background
  * compaction overhead in the MV3 Service Worker.
  */
 export const CACHE_SIZE_PRESETS_MB = [0, 10, 25, 50, 100, 200] as const;

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouCanRead</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body class="popup-body">
+    <header class="popup-header">
+      <div class="popup-brand">
+        <img class="popup-logo" src="icons/logo.svg" alt="" width="18" height="18" />
+        <span class="popup-brand-name">YouCanRead</span>
+      </div>
+      <nav class="popup-nav" aria-label="Quick actions" data-i18n-aria-label="navQuickAria">
+        <a id="link-usage" class="popup-nav-link" href="usage.html" target="_blank" rel="noopener" data-i18n="navUsage">
+          Usage
+        </a>
+        <button id="btn-open-options" class="popup-nav-link" type="button" data-i18n="navSettings">Settings</button>
+      </nav>
+    </header>
+
+    <main class="popup-main" id="popup-stage" data-state="loading">
+      <div class="popup-status-row">
+        <div class="popup-status-left">
+          <span id="status-dot" class="status-dot status-dot--idle" aria-hidden="true"></span>
+          <span id="status-title" class="popup-status-title" data-i18n="popupLoading">Loading…</span>
+        </div>
+        <span id="status-percent" class="popup-percent tabular" hidden></span>
+      </div>
+
+      <p id="tab-host" class="popup-host" hidden></p>
+
+      <div
+        id="progress-track"
+        class="popup-progress-track"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        hidden
+      >
+        <div id="progress-fill" class="popup-progress-fill"></div>
+      </div>
+
+      <p id="status-message" class="popup-message" role="status" aria-live="polite" hidden></p>
+      <p id="action-error" class="ui-error popup-error" role="alert" hidden></p>
+
+      <div id="popup-actions" class="popup-actions" hidden>
+        <button id="btn-primary" class="ui-btn ui-btn--primary popup-action-btn" type="button" hidden></button>
+        <button id="btn-secondary" class="ui-btn ui-btn--secondary popup-action-btn" type="button" hidden></button>
+      </div>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

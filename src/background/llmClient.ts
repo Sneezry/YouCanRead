@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n.js";
 import { setCachedCopilotSession } from "../shared/storage.js";
 import type { GitHubAuthState, LlmTokenUsage, ModelOption } from "../shared/types.js";
 import {
@@ -508,11 +509,11 @@ export async function chatComplete(req: ChatCompletionRequest): Promise<ChatComp
     }
 
     throw new LlmApiError(
-      `模型调用失败（HTTP ${response.status}）：${errorText.slice(0, 240) || response.statusText}`,
+      t("errorLlmRequestFailed", [response.status, errorText.slice(0, 240) || response.statusText]),
       response.status,
       errorText
     );
   }
 
-  throw new LlmApiError("模型调用超过最大重试次数", 503);
+  throw new LlmApiError(t("errorLlmMaxRetries"), 503);
 }
