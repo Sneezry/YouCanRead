@@ -1,4 +1,3 @@
-import { openConfirmDialog } from "../shared/confirmDialog.js";
 import { applyI18nToDocument, t } from "../shared/i18n.js";
 import {
   formatContextMenuTitle,
@@ -14,6 +13,7 @@ import {
 } from "../shared/persistentCache.js";
 import { BackgroundTransportError, sendRuntimeMessage } from "../shared/runtimeMessaging.js";
 import {
+  clearAllSessionTranslationCaches,
   DEFAULT_SETTINGS,
   getDeviceFlowState,
   getSettings,
@@ -27,12 +27,26 @@ import {
   getTokenUsageStore,
   TOKEN_USAGE_STORAGE_KEY
 } from "../shared/tokenStats.js";
+import {
+  getStyleCacheBehaviorHint,
+  getStyleCacheBehaviorLabel,
+  getTranslationStyleHint,
+  getTranslationStyleLabel,
+  normalizeStyleCacheBehavior,
+  normalizeTranslationStyle,
+  STYLE_CACHE_BEHAVIORS,
+  TRANSLATION_STYLES
+} from "../shared/translationStyle.js";
 import type {
   BackgroundRequest,
+  CacheDomainsSnapshot,
   DeviceFlowState,
+  DomainCacheSummary,
   ExtensionSettings,
   PersistentCacheStats,
-  TokenUsageStore
+  StyleCacheBehavior,
+  TokenUsageStore,
+  TranslationStyle
 } from "../shared/types.js";
 import {
   applyAuthUiToElements,
@@ -92,13 +106,27 @@ const modelStatusEl = document.getElementById("model-status") as HTMLParagraphEl
 const selectLanguageEl = document.getElementById("select-language") as HTMLSelectElement;
 const languageStatusEl = document.getElementById("language-status") as HTMLParagraphElement;
 
+const selectStyleEl = document.getElementById("select-style") as HTMLSelectElement;
+const styleHintEl = document.getElementById("style-hint") as HTMLSpanElement;
+const styleStatusEl = document.getElementById("style-status") as HTMLParagraphElement;
+
+const selectStyleCacheBehaviorEl = document.getElementById(
+  "select-style-cache-behavior"
+) as HTMLSelectElement;
+const styleCacheBehaviorHintEl = document.getElementById(
+  "style-cache-behavior-hint"
+) as HTMLSpanElement;
+const styleCacheBehaviorStatusEl = document.getElementById(
+  "style-cache-behavior-status"
+) as HTMLParagraphElement;
+
 const selectCacheLimitEl = document.getElementById("select-cache-limit") as HTMLSelectElement;
-const btnClearCacheEl = document.getElementById("btn-clear-cache") as HTMLButtonElement;
 const cacheUsageSummaryEl = document.getElementById("cache-usage-summary") as HTMLSpanElement;
 const cacheStatusEl = document.getElementById("cache-status") as HTMLParagraphElement;
 
+const cacheSitesSummaryEl = document.getElementById("cache-sites-summary") as HTMLSpanElement;
+
 const usageSummaryEl = document.getElementById("usage-summary") as HTMLSpanElement;
-const confirmDialogEl = document.getElementById("confirm-dialog") as HTMLDialogElement | null;
 
 let currentVerificationUri = DEFAULT_VERIFICATION_URI;
 let currentUserCode = "";
@@ -109,6 +137,7 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollGeneration = 0;
 let expiryTimer: ReturnType<typeof setInterval> | null = null;
 const avatarState: AvatarLoadState = { failedUrl: "" };
+let cacheEnabled = true;
 
 userAvatarEl.addEventListener("error", () => {
   if (currentAuthPhase !== "signed-in") return;
@@ -159,19 +188,35 @@ async function callBackground<T>(req: BackgroundRequest): Promise<T> {
           }
           return next as unknown as T;
         }
+        case "SET_TRANSLATION_STYLE": {
+          const style = normalizeTranslationStyle(req.style);
+          return (await saveSettings({ translationStyle: style })) as unknown as T;
+        }
+        case "SET_STYLE_CACHE_BEHAVIOR": {
+          const behavior = normalizeStyleCacheBehavior(req.behavior);
+          return (await saveSettings({ styleCacheBehavior: behavior })) as unknown as T;
+        }
         case "GET_CACHE_STATS": {
           const s = await getSettings();
           return (await getPersistentCache().getStats(s.cacheMaxSizeMb)) as unknown as T;
         }
+        case "GET_CACHE_DOMAINS": {
+          const s = await getSettings();
+          const persistent = getPersistentCache();
+          const [stats, domains] = await Promise.all([
+            persistent.getStats(s.cacheMaxSizeMb),
+            persistent.listDomains()
+          ]);
+          return { stats, domains } as unknown as T;
+        }
         case "SET_CACHE_MAX_SIZE_MB": {
           const limitMb = normalizeCacheMaxSizeMb(req.maxSizeMb);
           const next = await saveSettings({ cacheMaxSizeMb: limitMb });
+          if (limitMb === 0) {
+            await clearAllSessionTranslationCaches();
+          }
           const stats = await getPersistentCache().enforceLimit(next.cacheMaxSizeMb);
           return { settings: next, stats } as unknown as T;
-        }
-        case "CLEAR_PERSISTENT_CACHE": {
-          const s = await getSettings();
-          return (await getPersistentCache().clearAll(s.cacheMaxSizeMb)) as unknown as T;
         }
         default:
           break;
@@ -269,6 +314,47 @@ function renderLanguageOptions(selectedCode: string): void {
   menuPreviewEl.textContent = formatContextMenuTitle(selectedCode);
 }
 
+function renderStyleOptions(selectedStyle: TranslationStyle): void {
+  const normalized = normalizeTranslationStyle(selectedStyle);
+  if (selectStyleEl.options.length === 0) {
+    for (const opt of TRANSLATION_STYLES) {
+      const option = document.createElement("option");
+      option.value = opt.id;
+      option.textContent = getTranslationStyleLabel(opt.id);
+      selectStyleEl.appendChild(option);
+    }
+  }
+  selectStyleEl.value = normalized;
+  styleHintEl.textContent = getTranslationStyleHint(normalized);
+}
+
+function renderStyleCacheBehaviorOptions(selectedBehavior: StyleCacheBehavior): void {
+  const normalized = normalizeStyleCacheBehavior(selectedBehavior);
+  if (selectStyleCacheBehaviorEl.options.length === 0) {
+    for (const opt of STYLE_CACHE_BEHAVIORS) {
+      const option = document.createElement("option");
+      option.value = opt.id;
+      option.textContent = getStyleCacheBehaviorLabel(opt.id);
+      selectStyleCacheBehaviorEl.appendChild(option);
+    }
+  }
+  selectStyleCacheBehaviorEl.value = normalized;
+  styleCacheBehaviorHintEl.textContent = getStyleCacheBehaviorHint(normalized);
+}
+
+function renderCacheDomainsSummary(domains: DomainCacheSummary[]): void {
+  const count = domains.length;
+  if (!cacheEnabled && count === 0) {
+    cacheSitesSummaryEl.textContent = t("optionsCacheDisabled");
+  } else if (count === 0) {
+    cacheSitesSummaryEl.textContent = t("optionsCacheSitesEmpty");
+  } else if (count === 1) {
+    cacheSitesSummaryEl.textContent = t("optionsCacheSitesCountOne");
+  } else {
+    cacheSitesSummaryEl.textContent = t("optionsCacheSitesCountMany", formatExactTokens(count));
+  }
+}
+
 function formatCachePresetLabel(mb: number): string {
   if (mb === 0) return t("optionsCacheOff");
   if (mb === 50) return t("optionsCacheRecommended", mb);
@@ -299,12 +385,9 @@ function renderCacheLimitOptions(selectedMb: number): void {
 
 function renderCacheStats(stats: PersistentCacheStats): void {
   renderCacheLimitOptions(stats.maxSizeMb);
+  cacheEnabled = stats.enabled && stats.maxBytes > 0;
 
-  const hasStoredData =
-    stats.totalBytes > 0 || stats.bundleCount > 0 || stats.contentEntryCount > 0;
-  btnClearCacheEl.disabled = !hasStoredData && stats.hitCount === 0;
-
-  if (!stats.enabled || stats.maxBytes <= 0) {
+  if (!cacheEnabled) {
     cacheUsageSummaryEl.textContent = t("optionsCacheDisabled");
     return;
   }
@@ -317,8 +400,9 @@ function renderCacheStats(stats: PersistentCacheStats): void {
 
 async function refreshCacheStats(): Promise<void> {
   try {
-    const stats = await callBackground<PersistentCacheStats>({ type: "GET_CACHE_STATS" });
-    renderCacheStats(stats);
+    const snapshot = await callBackground<CacheDomainsSnapshot>({ type: "GET_CACHE_DOMAINS" });
+    renderCacheStats(snapshot.stats);
+    renderCacheDomainsSummary(snapshot.domains);
   } catch {
     // Ignore transient refresh errors
   }
@@ -355,6 +439,8 @@ async function refreshTokenUsage(): Promise<void> {
 function renderSettings(settings: ExtensionSettings, deviceState?: DeviceFlowState): void {
   lastRenderedSettings = settings;
   renderLanguageOptions(settings.targetLanguage);
+  renderStyleOptions(settings.translationStyle);
+  renderStyleCacheBehaviorOptions(settings.styleCacheBehavior);
   renderCacheLimitOptions(settings.cacheMaxSizeMb);
 
   const effectiveDeviceState = deviceState ?? currentDeviceState;
@@ -596,6 +682,44 @@ selectLanguageEl.addEventListener("change", () => {
   })();
 });
 
+selectStyleEl.addEventListener("change", () => {
+  void (async () => {
+    const style = normalizeTranslationStyle(selectStyleEl.value);
+    styleHintEl.textContent = getTranslationStyleHint(style);
+    try {
+      const next = await callBackground<ExtensionSettings>({
+        type: "SET_TRANSLATION_STYLE",
+        style
+      });
+      renderStyleOptions(next.translationStyle);
+      showStatus(styleStatusEl, "");
+    } catch (error) {
+      showStatus(styleStatusEl, error instanceof Error ? error.message : String(error), "error");
+    }
+  })();
+});
+
+selectStyleCacheBehaviorEl.addEventListener("change", () => {
+  void (async () => {
+    const behavior = normalizeStyleCacheBehavior(selectStyleCacheBehaviorEl.value);
+    styleCacheBehaviorHintEl.textContent = getStyleCacheBehaviorHint(behavior);
+    try {
+      const next = await callBackground<ExtensionSettings>({
+        type: "SET_STYLE_CACHE_BEHAVIOR",
+        behavior
+      });
+      renderStyleCacheBehaviorOptions(next.styleCacheBehavior);
+      showStatus(styleCacheBehaviorStatusEl, "");
+    } catch (error) {
+      showStatus(
+        styleCacheBehaviorStatusEl,
+        error instanceof Error ? error.message : String(error),
+        "error"
+      );
+    }
+  })();
+});
+
 selectCacheLimitEl.addEventListener("change", () => {
   void (async () => {
     const maxSizeMb = normalizeCacheMaxSizeMb(Number(selectCacheLimitEl.value));
@@ -609,6 +733,7 @@ selectCacheLimitEl.addEventListener("change", () => {
         maxSizeMb
       });
       renderCacheStats(result.stats);
+      await refreshCacheStats();
       showStatus(cacheStatusEl, "");
     } catch (error) {
       showStatus(
@@ -619,35 +744,6 @@ selectCacheLimitEl.addEventListener("change", () => {
       );
     } finally {
       selectCacheLimitEl.disabled = false;
-    }
-  })();
-});
-
-btnClearCacheEl.addEventListener("click", () => {
-  void (async () => {
-    const confirmed = await openConfirmDialog(confirmDialogEl, {
-      title: t("optionsClearCacheTitle"),
-      description: t("optionsClearCacheDesc"),
-      confirmLabel: t("actionClear"),
-      destructive: true
-    });
-    if (!confirmed) return;
-    btnClearCacheEl.disabled = true;
-    try {
-      const stats = await callBackground<PersistentCacheStats>({
-        type: "CLEAR_PERSISTENT_CACHE"
-      });
-      renderCacheStats(stats);
-      showStatus(cacheStatusEl, t("optionsCacheCleared"), "ok", 2000);
-    } catch (error) {
-      showStatus(
-        cacheStatusEl,
-        error instanceof Error ? error.message : String(error),
-        "error",
-        3500
-      );
-    } finally {
-      await refreshCacheStats();
     }
   })();
 });
@@ -681,15 +777,16 @@ chrome.storage?.onChanged?.addListener((changes, areaName) => {
 async function init(): Promise<void> {
   applyI18nToDocument(document);
   try {
-    const [settings, deviceState, usageStore, cacheStats] = await Promise.all([
+    const [settings, deviceState, usageStore, cacheSnapshot] = await Promise.all([
       callBackground<ExtensionSettings>({ type: "GET_SETTINGS" }),
       callBackground<DeviceFlowState>({ type: "GET_DEVICE_FLOW_STATE" }),
       callBackground<TokenUsageStore>({ type: "GET_TOKEN_USAGE" }),
-      callBackground<PersistentCacheStats>({ type: "GET_CACHE_STATS" })
+      callBackground<CacheDomainsSnapshot>({ type: "GET_CACHE_DOMAINS" })
     ]);
     renderSettings(settings, deviceState);
     renderTokenUsageSummary(usageStore);
-    renderCacheStats(cacheStats);
+    renderCacheStats(cacheSnapshot.stats);
+    renderCacheDomainsSummary(cacheSnapshot.domains);
     if (currentAuthPhase === "device-flow") {
       startPollingDeviceState();
     }
@@ -700,5 +797,11 @@ async function init(): Promise<void> {
     });
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void refreshCacheStats();
+  }
+});
 
 void init();

@@ -105,14 +105,9 @@
   max-width: 100%;
 }
 
-.setting-select--compact {
-  width: 140px;
-}
-
 @media (max-width: 640px) {
   .setting-select,
-  .setting-select--with-action,
-  .setting-select--compact {
+  .setting-select--with-action {
     width: 100%;
     flex: 1;
   }

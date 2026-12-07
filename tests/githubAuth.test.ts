@@ -291,20 +291,30 @@ describe("options GitHub login UI state machine & CSS/HTML invariants", () => {
     const rootDir = path.resolve(import.meta.dir, "..");
     const uiCss = fs.readFileSync(path.join(rootDir, "public", "ui.css"), "utf8");
     const optionsCss = fs.readFileSync(path.join(rootDir, "public", "options.css"), "utf8");
+    const cacheCss = fs.readFileSync(path.join(rootDir, "public", "cache.css"), "utf8");
     const usageCss = fs.readFileSync(path.join(rootDir, "public", "usage.css"), "utf8");
     const optionsHtml = fs.readFileSync(path.join(rootDir, "public", "options.html"), "utf8");
+    const cacheHtml = fs.readFileSync(path.join(rootDir, "public", "cache.html"), "utf8");
     const usageHtml = fs.readFileSync(path.join(rootDir, "public", "usage.html"), "utf8");
 
     expect(uiCss).toMatch(/\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;\s*\}/);
     expect(uiCss).toMatch(/prefers-reduced-motion/);
-    expect(uiCss + optionsCss + usageCss).not.toMatch(/infinite/);
+    expect(uiCss + optionsCss + cacheCss + usageCss).not.toMatch(/infinite/);
 
-    for (const html of [optionsHtml, usageHtml]) {
+    for (const html of [optionsHtml, cacheHtml, usageHtml]) {
       expect(html).toMatch(/<link[^>]*href="ui\.css"/);
       expect(html).toMatch(/class="app-header"/);
       expect(html).toMatch(/class="app-nav"/);
+      expect(html).toMatch(/href="options\.html"/);
+      expect(html).toMatch(/href="cache\.html"/);
+      expect(html).toMatch(/href="usage\.html"/);
+    }
+
+    for (const html of [cacheHtml, usageHtml]) {
       expect(html).toMatch(/<dialog[^>]*id="confirm-dialog"[^>]*role="alertdialog"/);
     }
+
+    expect(optionsHtml).not.toMatch(/id="btn-clear-cache"/);
 
     expect(optionsHtml).not.toMatch(/id="user-avatar"[^>]*\bsrc=""/);
     expect(optionsHtml).toMatch(/<div[^>]*id="auth-device-flow"[^>]*\bhidden\b/);

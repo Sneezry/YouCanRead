@@ -31,10 +31,16 @@ export interface ModelOption {
   supportsTools?: boolean;
 }
 
+export type TranslationStyle = "balanced" | "professional" | "casual" | "humorous";
+
+export type StyleCacheBehavior = "reuse" | "update";
+
 export interface ExtensionSettings {
   auth: GitHubAuthState | null;
   selectedModel: string;
   targetLanguage: string;
+  translationStyle: TranslationStyle;
+  styleCacheBehavior: StyleCacheBehavior;
   cachedModels: ModelOption[];
   cacheMaxSizeMb: number;
 }
@@ -100,8 +106,15 @@ export interface SerializedIdentityCacheEntry {
 
 export interface IdentityCacheSnapshot {
   modelId: string;
+  translationStyle?: TranslationStyle;
   routeEntries: SerializedIdentityCacheEntry[];
   originUiEntries: SerializedIdentityCacheEntry[];
+  /**
+   * Read-only fallback entries loaded from other translation styles when
+   * `styleCacheBehavior === "reuse"`. Never written back to the current style.
+   */
+  fallbackRouteEntries?: SerializedIdentityCacheEntry[];
+  fallbackOriginUiEntries?: SerializedIdentityCacheEntry[];
 }
 
 export interface ContentCacheQueryItem {
@@ -110,6 +123,41 @@ export interface ContentCacheQueryItem {
   role: TextBlockRole;
   hasSlots: boolean;
   slotCount: number;
+}
+
+export interface ContentCacheLookupResult {
+  hits: Record<string, string>;
+  /**
+   * Block IDs within `hits` that were satisfied via cross-style fallback
+   * and must NOT be written back into the current style's persistent cache.
+   */
+  fallbackIds: string[];
+}
+
+export interface DomainCacheSummary {
+  domain: string;
+  totalBytes: number;
+  routeBundleCount: number;
+  originUiBundleCount: number;
+  contentEntryCount: number;
+  briefCount: number;
+  glossaryCount: number;
+  entryCount: number;
+  styles: TranslationStyle[];
+  lastUsedAt: number;
+  updatedAt: number;
+}
+
+export interface CacheDomainsSnapshot {
+  stats: PersistentCacheStats;
+  domains: DomainCacheSummary[];
+}
+
+export interface ClearDomainCacheResult {
+  domain: string;
+  deletedCount: number;
+  stats: PersistentCacheStats;
+  domains: DomainCacheSummary[];
 }
 
 export interface PersistentCacheStats {
@@ -203,6 +251,7 @@ export interface TokenUsageStore {
 export interface BatchTranslatePayload {
   sessionId: string;
   targetLanguage: string;
+  translationStyle?: TranslationStyle;
   brief: TranslationBrief;
   pageUrl?: string;
   pageTitle?: string;
@@ -221,14 +270,20 @@ export type BackgroundRequest =
   | { type: "REFRESH_MODELS" }
   | { type: "SET_MODEL"; modelId: string }
   | { type: "SET_TARGET_LANGUAGE"; languageCode: string }
+  | { type: "SET_TRANSLATION_STYLE"; style: TranslationStyle }
+  | { type: "SET_STYLE_CACHE_BEHAVIOR"; behavior: StyleCacheBehavior }
   | { type: "SET_CACHE_MAX_SIZE_MB"; maxSizeMb: number }
   | { type: "GET_CACHE_STATS" }
+  | { type: "GET_CACHE_DOMAINS" }
+  | { type: "GET_DOMAIN_CACHE_INFO"; domain: string }
+  | { type: "CLEAR_DOMAIN_CACHE"; domain: string }
   | { type: "CLEAR_PERSISTENT_CACHE" }
   | { type: "OPEN_OPTIONS_PAGE" }
   | {
       type: "PREPARE_PAGE_CONTEXT";
       sessionId: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
       digest: PageDigest;
       reason?: "initial" | "spa-navigation";
     }
@@ -236,16 +291,19 @@ export type BackgroundRequest =
       type: "GET_TAB_CONTEXT";
       sessionId: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
     }
   | {
       type: "GET_ORIGIN_UI_CACHE";
       origin: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
     }
   | {
       type: "SAVE_ORIGIN_UI_CACHE";
       origin: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
       entries: Record<string, string>;
     }
   | {
@@ -253,12 +311,14 @@ export type BackgroundRequest =
       origin: string;
       routeKey: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
     }
   | {
       type: "SAVE_IDENTITY_CACHE";
       origin: string;
       routeKey: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
       routeEntries: SerializedIdentityCacheEntry[];
       originUiEntries: SerializedIdentityCacheEntry[];
       cacheHits?: { count: number; chars: number };
@@ -267,6 +327,7 @@ export type BackgroundRequest =
       type: "LOOKUP_CONTENT_CACHE";
       origin: string;
       targetLanguage: string;
+      translationStyle?: TranslationStyle;
       items: ContentCacheQueryItem[];
     }
   | {
@@ -338,6 +399,8 @@ export type ContentMessage =
       targetLanguageLabel: string;
       sessionId: string;
       modelId?: string;
+      translationStyle?: TranslationStyle;
+      styleCacheBehavior?: StyleCacheBehavior;
       mode?: TriggerTranslationMode;
     }
   | {
@@ -345,6 +408,10 @@ export type ContentMessage =
     }
   | {
       type: "RESTORE_PAGE_ORIGINAL";
+    }
+  | {
+      type: "CACHE_INVALIDATED";
+      domain?: string;
     }
   | {
       type: "CONTEXT_PROGRESS";

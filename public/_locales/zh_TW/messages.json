@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "設定"
   },
+  "navCache": {
+    "message": "站點快取"
+  },
   "navUsage": {
     "message": "用量"
   },
@@ -185,6 +188,48 @@
   "optionsContextMenuPrefix": {
     "message": "右鍵選單："
   },
+  "optionsStyleLabel": {
+    "message": "翻譯風格"
+  },
+  "optionsStyleBalanced": {
+    "message": "自動"
+  },
+  "optionsStyleBalancedHint": {
+    "message": "貼合網頁原有語氣自然翻譯"
+  },
+  "optionsStyleProfessional": {
+    "message": "嚴謹專業"
+  },
+  "optionsStyleProfessionalHint": {
+    "message": "各類頁面皆保持書面、準確、克制"
+  },
+  "optionsStyleCasual": {
+    "message": "輕鬆自然"
+  },
+  "optionsStyleCasualHint": {
+    "message": "更口語流暢，技術文件仍保持準確"
+  },
+  "optionsStyleHumorous": {
+    "message": "風趣幽默"
+  },
+  "optionsStyleHumorousHint": {
+    "message": "文件嚴謹、部落格輕鬆、貼文更風趣"
+  },
+  "optionsStyleCacheLabel": {
+    "message": "風格快取"
+  },
+  "optionsStyleCacheReuse": {
+    "message": "沿用其他風格"
+  },
+  "optionsStyleCacheReuseHint": {
+    "message": "新風格無快取時沿用既有譯文"
+  },
+  "optionsStyleCacheUpdate": {
+    "message": "依新風格重譯"
+  },
+  "optionsStyleCacheUpdateHint": {
+    "message": "各風格獨立快取，切回原風格無需重譯"
+  },
   "optionsCacheLabel": {
     "message": "翻譯快取"
   },
@@ -227,6 +272,236 @@
   },
   "optionsCacheCleared": {
     "message": "已清除快取"
+  },
+  "optionsCacheSitesLabel": {
+    "message": "站點快取"
+  },
+  "optionsCacheSitesEmpty": {
+    "message": "尚無已快取的站點"
+  },
+  "optionsCacheSitesCountOne": {
+    "message": "已快取 1 個站點"
+  },
+  "optionsCacheSitesCountMany": {
+    "message": "已快取 $COUNT$ 個站點",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "optionsCacheSitesManage": {
+    "message": "管理站點"
+  },
+  "cachePageTitle": {
+    "message": "站點快取 · YouCanRead"
+  },
+  "cacheHeading": {
+    "message": "站點快取"
+  },
+  "cacheActionClearAll": {
+    "message": "全部清除"
+  },
+  "cacheLoadingAria": {
+    "message": "正在載入站點快取"
+  },
+  "cacheOverviewAria": {
+    "message": "快取總覽"
+  },
+  "cacheEmptyTitle": {
+    "message": "尚無已快取的站點"
+  },
+  "cacheEmptyDesc": {
+    "message": "翻譯任意網頁後，已快取的站點會顯示在這裡。"
+  },
+  "cacheDisabledTitle": {
+    "message": "翻譯快取已關閉"
+  },
+  "cacheDisabledDesc": {
+    "message": "在設定中開啟翻譯快取後，譯文會依站點儲存在本機。"
+  },
+  "cacheMetricSites": {
+    "message": "已快取站點"
+  },
+  "cacheMetricUsed": {
+    "message": "已用空間"
+  },
+  "cacheMetricLimit": {
+    "message": "快取上限"
+  },
+  "cacheMetricPages": {
+    "message": "已快取頁面"
+  },
+  "cacheMetricUsedRawTitle": {
+    "message": "實際佔用 $COMPRESSED$（壓縮前 $RAW$）",
+    "placeholders": {
+      "compressed": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "raw": {
+        "content": "$2",
+        "example": "4.8 MB"
+      }
+    }
+  },
+  "cacheMetricHitsOne": {
+    "message": "命中快取 1 次"
+  },
+  "cacheMetricHitsMany": {
+    "message": "命中快取 $COUNT$ 次",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "24"
+      }
+    }
+  },
+  "cacheSectionSites": {
+    "message": "依站點"
+  },
+  "cacheSitesTableAria": {
+    "message": "依站點快取清單"
+  },
+  "cacheSearchPlaceholder": {
+    "message": "依網域篩選…"
+  },
+  "cacheSearchAria": {
+    "message": "依網域篩選已快取站點"
+  },
+  "cacheFilterStyleAria": {
+    "message": "依翻譯風格篩選"
+  },
+  "cacheFilterAllStyles": {
+    "message": "全部風格"
+  },
+  "cacheSortAria": {
+    "message": "排序方式"
+  },
+  "cacheSortSize": {
+    "message": "佔用由大到小"
+  },
+  "cacheSortRecent": {
+    "message": "最近使用"
+  },
+  "cacheSortDomain": {
+    "message": "網域（A–Z）"
+  },
+  "cacheFilteredEmpty": {
+    "message": "沒有符合的站點"
+  },
+  "cacheFilteredEmptyForQuery": {
+    "message": "找不到符合「$QUERY$」的站點",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "cacheClearFilters": {
+    "message": "清除篩選"
+  },
+  "cacheColSite": {
+    "message": "站點"
+  },
+  "cacheColStyles": {
+    "message": "風格"
+  },
+  "cacheColPages": {
+    "message": "頁面"
+  },
+  "cacheColSize": {
+    "message": "大小"
+  },
+  "cacheColLastUsed": {
+    "message": "最近"
+  },
+  "cacheColActions": {
+    "message": "操作"
+  },
+  "cacheSiteCountOne": {
+    "message": "1 個站點"
+  },
+  "cacheSiteCountMany": {
+    "message": "$COUNT$ 個站點",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "cacheShowingRange": {
+    "message": "已顯示 $SHOWN$ / $TOTAL$ 個站點",
+    "placeholders": {
+      "shown": {
+        "content": "$1",
+        "example": "100"
+      },
+      "total": {
+        "content": "$2",
+        "example": "240"
+      }
+    }
+  },
+  "cacheShowMore": {
+    "message": "顯示更多"
+  },
+  "cacheDomainLocalFiles": {
+    "message": "本機檔案"
+  },
+  "cacheDomainEntriesOne": {
+    "message": "1 筆快取紀錄"
+  },
+  "cacheDomainEntriesMany": {
+    "message": "$COUNT$ 筆快取紀錄",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "cacheDomainClearAria": {
+    "message": "清除 $DOMAIN$ 的快取",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainTitle": {
+    "message": "清除 $DOMAIN$ 的快取？",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainDesc": {
+    "message": "將刪除 $DOMAIN$ 下的全部譯文快取、頁面摘要與術語表。",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainConfirm": {
+    "message": "清除站點快取"
+  },
+  "cacheDomainCleared": {
+    "message": "已清除 $DOMAIN$ 的快取",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
   },
   "optionsUsageLabel": {
     "message": "Token 用量"
@@ -315,6 +590,21 @@
   },
   "popupErrorTitle": {
     "message": "翻譯未完成"
+  },
+  "popupSiteCacheSize": {
+    "message": "本站快取：$SIZE$",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "128 KB"
+      }
+    }
+  },
+  "popupSiteCacheClear": {
+    "message": "清除"
+  },
+  "popupSiteCacheCleared": {
+    "message": "已清除本站快取"
   },
   "usagePageTitle": {
     "message": "用量 · YouCanRead"

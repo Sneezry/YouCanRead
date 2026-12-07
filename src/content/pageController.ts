@@ -7,17 +7,32 @@ import {
   ServiceWorkerKeepalive,
   type SendRuntimeMessageOptions
 } from "../shared/runtimeMessaging.js";
+import {
+  DEFAULT_STYLE_CACHE_BEHAVIOR,
+  DEFAULT_TRANSLATION_STYLE,
+  getStyleCacheSuffix,
+  normalizeStyleCacheBehavior,
+  normalizeTranslationStyle
+} from "../shared/translationStyle.js";
 import type {
   BackgroundRequest,
+  ContentCacheLookupResult,
   ContentCacheQueryItem,
   ContextProgressStage,
   IdentityCacheSnapshot,
+  StyleCacheBehavior,
   TabProgressStatus,
   TranslationBrief,
+  TranslationStyle,
   TranslationUnit,
   TriggerTranslationMode
 } from "../shared/types.js";
-import { classifyUrlChange, extractRouteSignature } from "../shared/urlRoute.js";
+import {
+  classifyUrlChange,
+  extractDomainFromUrl,
+  extractRouteSignature,
+  normalizeCacheDomain
+} from "../shared/urlRoute.js";
 import {
   computeBatchDedupeKey,
   computeBlockIdentities,
@@ -254,6 +269,8 @@ export class PageTranslationController {
   private activeLanguage: string | null = null;
   private activeLanguageLabel = "";
   private activeModelId = "default";
+  private activeStyle: TranslationStyle = DEFAULT_TRANSLATION_STYLE;
+  private activeStyleCacheBehavior: StyleCacheBehavior = DEFAULT_STYLE_CACHE_BEHAVIOR;
   private activeSessionId: string | null = null;
   private rootSessionId: string | null = null;
   private activeBrief: TranslationBrief | null = null;
@@ -402,11 +419,20 @@ export class PageTranslationController {
     targetLanguageLabel: string,
     sessionId: string,
     modelId?: string,
-    mode: TriggerTranslationMode = "toggle"
+    mode: TriggerTranslationMode = "toggle",
+    translationStyle?: TranslationStyle,
+    styleCacheBehavior?: StyleCacheBehavior
   ): Promise<void> {
+    const resolvedStyle = normalizeTranslationStyle(translationStyle);
+    const resolvedStyleCacheBehavior = normalizeStyleCacheBehavior(styleCacheBehavior);
+    const sameConfig =
+      this.activeLanguage === targetLanguage &&
+      this.activeStyle === resolvedStyle &&
+      this.activeStyleCacheBehavior === resolvedStyleCacheBehavior;
+
     if (mode === "toggle") {
-      // Toggle off if already translated into the same language
-      if (this.state === "translated" && this.activeLanguage === targetLanguage) {
+      // Toggle off if already translated with the same language and style
+      if (this.state === "translated" && sameConfig) {
         this.restoreAll();
         return;
       }
@@ -421,7 +447,7 @@ export class PageTranslationController {
       if (this.state === "translating") {
         return;
       }
-      if (this.state === "translated" && this.activeLanguage === targetLanguage) {
+      if (this.state === "translated" && sameConfig) {
         return;
       }
     } else if (mode === "restart") {
@@ -433,7 +459,7 @@ export class PageTranslationController {
       }
     }
 
-    // If switching from another target language, restore originals first
+    // If switching from another target language or translation style, restore originals first
     if (this.state === "translated") {
       this.restoreAll();
     }
@@ -451,6 +477,8 @@ export class PageTranslationController {
     if (modelId) {
       this.activeModelId = modelId;
     }
+    this.activeStyle = resolvedStyle;
+    this.activeStyleCacheBehavior = resolvedStyleCacheBehavior;
     this.activeSessionId = sessionId;
     this.rootSessionId = sessionId;
     this.activeBrief = null;
@@ -724,6 +752,21 @@ export class PageTranslationController {
       this.cancelActiveSession();
     }
     this.restoreAll();
+  }
+
+  handleCacheInvalidated(domain?: string): void {
+    if (domain) {
+      const target = normalizeCacheDomain(domain);
+      const current = extractDomainFromUrl(window.location.href);
+      if (target && current && target !== current) {
+        return;
+      }
+    }
+    this.identityCache.clear();
+    this.activeBrief = null;
+    this.activeCacheKey = undefined;
+    this.pendingCacheHitsCount = 0;
+    this.pendingCacheHitsChars = 0;
   }
 
   handleContextProgress(
@@ -1006,7 +1049,10 @@ export class PageTranslationController {
     brief: TranslationBrief
   ): string {
     const sig = extractRouteSignature(window.location.href);
-    return computePromptCacheKey(`${sig.normalizedKey}::${targetLanguage}::${brief.domain}`);
+    const styleSuffix = getStyleCacheSuffix(this.activeStyle);
+    return computePromptCacheKey(
+      `${sig.normalizedKey}::${targetLanguage}${styleSuffix}::${brief.domain}`
+    );
   }
 
   private computeCurrentIdentityScope(targetLanguage: string): IdentityCacheScope {
@@ -1016,9 +1062,10 @@ export class PageTranslationController {
         ? window.location.origin
         : sig.origin;
     const modelKey = this.activeModelId || "default";
+    const styleSuffix = getStyleCacheSuffix(this.activeStyle);
     return {
-      routeScopeKey: `${sig.normalizedKey}::${targetLanguage}::${modelKey}`,
-      originUiScopeKey: `${origin}::${targetLanguage}::${modelKey}`
+      routeScopeKey: `${sig.normalizedKey}::${targetLanguage}::${modelKey}${styleSuffix}`,
+      originUiScopeKey: `${origin}::${targetLanguage}::${modelKey}${styleSuffix}`
     };
   }
 
@@ -1034,11 +1081,15 @@ export class PageTranslationController {
         type: "GET_IDENTITY_CACHE",
         origin,
         routeKey: sig.normalizedKey,
-        targetLanguage
+        targetLanguage,
+        translationStyle: this.activeStyle
       });
       if (!snapshot || typeof snapshot !== "object") return;
       if (snapshot.modelId) {
         this.activeModelId = snapshot.modelId;
+      }
+      if (snapshot.translationStyle) {
+        this.activeStyle = normalizeTranslationStyle(snapshot.translationStyle);
       }
       const scope = this.computeCurrentIdentityScope(targetLanguage);
       this.activeIdentityScope = scope;
@@ -1078,6 +1129,7 @@ export class PageTranslationController {
       origin,
       routeKey: sig.normalizedKey,
       targetLanguage,
+      translationStyle: this.activeStyle,
       routeEntries: pending.routeEntries,
       originUiEntries: pending.originUiEntries,
       ...(hitCount > 0 ? { cacheHits: { count: hitCount, chars: hitChars } } : {})
@@ -1096,6 +1148,7 @@ export class PageTranslationController {
         type: "PREPARE_PAGE_CONTEXT",
         sessionId,
         targetLanguage,
+        translationStyle: this.activeStyle,
         digest,
         reason
       });
@@ -1106,7 +1159,8 @@ export class PageTranslationController {
     return sendToBackground<TranslationBrief | null>({
       type: "GET_TAB_CONTEXT",
       sessionId,
-      targetLanguage
+      targetLanguage,
+      translationStyle: this.activeStyle
     });
   }
 
@@ -1582,6 +1636,7 @@ export class PageTranslationController {
         payload: {
           sessionId,
           targetLanguage,
+          translationStyle: this.activeStyle,
           brief,
           ...(topMeta ?? {}),
           cacheKey: this.activeCacheKey,
@@ -1692,13 +1747,33 @@ export class PageTranslationController {
             window.location.origin && window.location.origin !== "null"
               ? window.location.origin
               : sig.origin;
-          const contentHits = await sendToBackground<Record<string, string>>({
+          const lookupResult = await sendToBackground<
+            ContentCacheLookupResult | Record<string, string>
+          >({
             type: "LOOKUP_CONTENT_CACHE",
             origin,
             targetLanguage,
+            translationStyle: this.activeStyle,
             items: contentQueries
           });
           if (token !== this.runToken) return { transportError: null };
+
+          const contentHits: Record<string, string> | null =
+            lookupResult && typeof lookupResult === "object"
+              ? "hits" in lookupResult &&
+                lookupResult.hits &&
+                typeof lookupResult.hits === "object"
+                ? (lookupResult as ContentCacheLookupResult).hits
+                : (lookupResult as Record<string, string>)
+              : null;
+          const fallbackIdSet = new Set<string>(
+            lookupResult &&
+              typeof lookupResult === "object" &&
+              "fallbackIds" in lookupResult &&
+              Array.isArray((lookupResult as ContentCacheLookupResult).fallbackIds)
+              ? (lookupResult as ContentCacheLookupResult).fallbackIds
+              : []
+          );
 
           if (contentHits && typeof contentHits === "object") {
             const remaining: ExtractedTextBlock[] = [];
@@ -1708,6 +1783,7 @@ export class PageTranslationController {
                 remaining.push(block);
                 continue;
               }
+              const isFallbackHit = fallbackIdSet.has(block.id);
               const identity = blockIdentities.get(block);
               const group = identity
                 ? duplicatesByKey.get(computeBatchDedupeKey(identity)) ?? [block]
@@ -1720,7 +1796,11 @@ export class PageTranslationController {
                   appliedAny = true;
                   const targetIdentity = blockIdentities.get(targetBlock);
                   if (targetIdentity) {
-                    this.identityCache.set(scope, targetIdentity, translated);
+                    if (isFallbackHit) {
+                      this.identityCache.setFallback(scope, targetIdentity, translated);
+                    } else {
+                      this.identityCache.set(scope, targetIdentity, translated);
+                    }
                   }
                 }
               }
@@ -1970,6 +2050,7 @@ export class PageTranslationController {
         payload: {
           sessionId,
           targetLanguage,
+          translationStyle: this.activeStyle,
           brief,
           ...(topMeta ?? {}),
           precedingContext: batch.precedingContext,

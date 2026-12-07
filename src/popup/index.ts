@@ -1,14 +1,24 @@
 import { TAB_PROGRESS_STORAGE_KEY } from "../background/tabProgressTracker.js";
-import { applyI18nToDocument } from "../shared/i18n.js";
+import { applyI18nToDocument, t } from "../shared/i18n.js";
 import { resolveDefaultTargetLanguage } from "../shared/languages.js";
+import { formatCacheBytes, getPersistentCache } from "../shared/persistentCache.js";
 import { BackgroundTransportError, sendRuntimeMessage } from "../shared/runtimeMessaging.js";
-import { DEFAULT_SETTINGS, getSettings, SETTINGS_KEY } from "../shared/storage.js";
+import {
+  clearSessionCachesForDomain,
+  DEFAULT_SETTINGS,
+  getSettings,
+  SETTINGS_KEY
+} from "../shared/storage.js";
 import type {
   BackgroundRequest,
+  ClearDomainCacheResult,
+  DomainCacheSummary,
   ExtensionSettings,
   TabProgressState
 } from "../shared/types.js";
+import { extractDomainFromUrl, normalizeCacheDomain } from "../shared/urlRoute.js";
 import {
+  isTranslatableTabUrl,
   resolvePopupViewModel,
   type PopupActionId,
   type PopupButtonSpec
@@ -27,14 +37,21 @@ const actionsWrapEl = document.getElementById("popup-actions") as HTMLDivElement
 const btnPrimaryEl = document.getElementById("btn-primary") as HTMLButtonElement;
 const btnSecondaryEl = document.getElementById("btn-secondary") as HTMLButtonElement;
 const btnOpenOptionsEl = document.getElementById("btn-open-options") as HTMLButtonElement;
+const siteCacheRowEl = document.getElementById("popup-site-cache") as HTMLDivElement;
+const siteCacheTextEl = document.getElementById("site-cache-text") as HTMLSpanElement;
+const btnClearSiteCacheEl = document.getElementById("btn-clear-site-cache") as HTMLButtonElement;
 
 let activeTabId: number | null = null;
 let activeTabUrl: string | undefined = undefined;
+let activeDomain = "";
 let currentSettings: ExtensionSettings = {
   ...DEFAULT_SETTINGS,
   targetLanguage: resolveDefaultTargetLanguage()
 };
 let currentTabProgress: TabProgressState | null = null;
+let currentDomainCache: DomainCacheSummary | null = null;
+let siteCacheCleared = false;
+let clearingSiteCache = false;
 let primaryAction: PopupActionId | null = null;
 let secondaryAction: PopupActionId | null = null;
 let busy = false;
@@ -50,6 +67,25 @@ async function callBackground<T>(req: BackgroundRequest): Promise<T> {
       if (req.type === "GET_TAB_PROGRESS") {
         const stored = await readTabProgressFromSession(req.tabId);
         return stored as unknown as T;
+      }
+      if (req.type === "GET_DOMAIN_CACHE_INFO") {
+        return (await getPersistentCache().getDomainSummary(req.domain)) as unknown as T;
+      }
+      if (req.type === "CLEAR_DOMAIN_CACHE") {
+        const target = normalizeCacheDomain(req.domain);
+        const s = await getSettings();
+        const persistent = getPersistentCache();
+        const [sessionRemoved, result] = await Promise.all([
+          clearSessionCachesForDomain(target),
+          persistent.clearDomain(target, s.cacheMaxSizeMb)
+        ]);
+        const domains = await persistent.listDomains();
+        return {
+          domain: target,
+          deletedCount: result.deletedCount + sessionRemoved,
+          stats: result.stats,
+          domains
+        } as unknown as T;
       }
     }
     throw error;
@@ -90,7 +126,8 @@ function render(): void {
   const vm = resolvePopupViewModel({
     tabUrl: activeTabUrl,
     settings: currentSettings,
-    tabProgress: currentTabProgress
+    tabProgress: currentTabProgress,
+    siteCacheCleared
   });
 
   stageEl.dataset.state = vm.phase;
@@ -136,6 +173,64 @@ function render(): void {
     actionsWrapEl.append(btnSecondaryEl, btnPrimaryEl);
   }
   actionsWrapEl.hidden = !vm.primaryButton && !vm.secondaryButton;
+
+  const canShowSiteCache = isTranslatableTabUrl(activeTabUrl) && Boolean(activeDomain);
+  const hasDomainCache =
+    Boolean(currentDomainCache) &&
+    ((currentDomainCache?.totalBytes ?? 0) > 0 || (currentDomainCache?.entryCount ?? 0) > 0);
+
+  if (!canShowSiteCache || (!hasDomainCache && !siteCacheCleared)) {
+    siteCacheRowEl.hidden = true;
+  } else if (siteCacheCleared) {
+    siteCacheRowEl.hidden = false;
+    siteCacheTextEl.textContent = t("popupSiteCacheCleared");
+    siteCacheTextEl.className = "popup-site-cache-text popup-site-cache-text--cleared";
+    btnClearSiteCacheEl.hidden = true;
+  } else {
+    siteCacheRowEl.hidden = false;
+    siteCacheTextEl.textContent = t(
+      "popupSiteCacheSize",
+      formatCacheBytes(currentDomainCache!.totalBytes)
+    );
+    siteCacheTextEl.className = "popup-site-cache-text tabular";
+    btnClearSiteCacheEl.hidden = false;
+    btnClearSiteCacheEl.disabled = busy || clearingSiteCache || vm.phase === "progress";
+  }
+}
+
+async function refreshDomainCacheInfo(): Promise<void> {
+  if (!activeDomain || !isTranslatableTabUrl(activeTabUrl)) {
+    currentDomainCache = null;
+    return;
+  }
+  try {
+    currentDomainCache = await callBackground<DomainCacheSummary | null>({
+      type: "GET_DOMAIN_CACHE_INFO",
+      domain: activeDomain
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function clearCurrentSiteCache(): Promise<void> {
+  if (!activeDomain || clearingSiteCache || busy) return;
+  clearingSiteCache = true;
+  showActionError("");
+  render();
+  try {
+    await callBackground<ClearDomainCacheResult>({
+      type: "CLEAR_DOMAIN_CACHE",
+      domain: activeDomain
+    });
+    currentDomainCache = null;
+    siteCacheCleared = true;
+  } catch (error) {
+    showActionError(error instanceof Error ? error.message : String(error));
+  } finally {
+    clearingSiteCache = false;
+    render();
+  }
 }
 
 async function openOptions(): Promise<void> {
@@ -161,12 +256,14 @@ async function runAction(action: PopupActionId | null): Promise<void> {
 
   try {
     if (action === "translate") {
+      siteCacheCleared = false;
       await callBackground({
         type: "TRIGGER_TAB_TRANSLATION",
         tabId: activeTabId,
         mode: "start"
       });
     } else if (action === "retranslate") {
+      siteCacheCleared = false;
       await callBackground({
         type: "TRIGGER_TAB_TRANSLATION",
         tabId: activeTabId,
@@ -205,6 +302,10 @@ btnOpenOptionsEl.addEventListener("click", () => {
   void openOptions();
 });
 
+btnClearSiteCacheEl.addEventListener("click", () => {
+  void clearCurrentSiteCache();
+});
+
 chrome.storage?.onChanged?.addListener((changes, areaName) => {
   if (areaName === "session" && changes[TAB_PROGRESS_STORAGE_KEY] && activeTabId !== null) {
     const map = changes[TAB_PROGRESS_STORAGE_KEY].newValue as
@@ -212,6 +313,11 @@ chrome.storage?.onChanged?.addListener((changes, areaName) => {
       | undefined;
     currentTabProgress = map?.[String(activeTabId)] ?? null;
     showActionError("");
+    if (currentTabProgress?.status === "done") {
+      siteCacheCleared = false;
+      void refreshDomainCacheInfo().then(() => render());
+      return;
+    }
     render();
     return;
   }
@@ -233,14 +339,24 @@ async function init(): Promise<void> {
     const tab = tabs[0];
     activeTabId = typeof tab?.id === "number" ? tab.id : null;
     activeTabUrl = tab?.url;
+    activeDomain = (activeTabUrl ? extractDomainFromUrl(activeTabUrl) : null) ?? "";
     currentSettings = settings;
 
+    const tasks: Promise<unknown>[] = [];
     if (activeTabId !== null) {
-      currentTabProgress = await callBackground<TabProgressState | null>({
-        type: "GET_TAB_PROGRESS",
-        tabId: activeTabId
-      });
+      tasks.push(
+        callBackground<TabProgressState | null>({
+          type: "GET_TAB_PROGRESS",
+          tabId: activeTabId
+        }).then((progress) => {
+          currentTabProgress = progress;
+        })
+      );
     }
+    if (activeDomain && isTranslatableTabUrl(activeTabUrl)) {
+      tasks.push(refreshDomainCacheInfo());
+    }
+    await Promise.all(tasks);
   } catch (error) {
     showActionError(error instanceof Error ? error.message : String(error));
   } finally {

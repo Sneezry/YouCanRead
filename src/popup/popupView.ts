@@ -42,6 +42,7 @@ export interface PopupViewInput {
   tabUrl?: string;
   settings: ExtensionSettings;
   tabProgress: TabProgressState | null;
+  siteCacheCleared?: boolean;
 }
 
 export function isTranslatableTabUrl(url?: string): boolean {
@@ -166,7 +167,9 @@ export function resolvePopupViewModel(input: PopupViewInput): PopupViewModel {
           : "",
       messageTone: "normal",
       progress: null,
-      primaryButton: null,
+      primaryButton: input.siteCacheCleared
+        ? { id: "retranslate", label: t("popupRetranslateButton"), tone: "primary" }
+        : null,
       secondaryButton: { id: "restore", label: t("popupRestoreButton"), tone: "secondary" }
     };
   }

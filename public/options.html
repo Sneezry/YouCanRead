@@ -18,6 +18,7 @@
           </a>
           <nav class="app-nav" aria-label="Main navigation" data-i18n-aria-label="navMainAria">
             <a class="app-nav-link" href="options.html" aria-current="page" data-i18n="navSettings">Settings</a>
+            <a class="app-nav-link" href="cache.html" data-i18n="navCache">Site cache</a>
             <a class="app-nav-link" href="usage.html" data-i18n="navUsage">Usage</a>
           </nav>
         </div>
@@ -181,6 +182,28 @@
               <select id="select-language" class="ui-select setting-select"></select>
             </div>
           </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-label" for="select-style" data-i18n="optionsStyleLabel">Translation style</label>
+              <span id="style-hint" class="setting-hint" data-i18n="optionsStyleBalancedHint">Matches each page's natural tone</span>
+              <p id="style-status" class="ui-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="setting-control">
+              <select id="select-style" class="ui-select setting-select"></select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-label" for="select-style-cache-behavior" data-i18n="optionsStyleCacheLabel">Cache on style change</label>
+              <span id="style-cache-behavior-hint" class="setting-hint" data-i18n="optionsStyleCacheReuseHint">Uses another style's cache when uncached</span>
+              <p id="style-cache-behavior-status" class="ui-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="setting-control">
+              <select id="select-style-cache-behavior" class="ui-select setting-select"></select>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -197,12 +220,24 @@
               <p id="cache-status" class="ui-status" role="status" aria-live="polite" hidden></p>
             </div>
             <div class="setting-control">
-              <div class="control-group">
-                <select id="select-cache-limit" class="ui-select setting-select--compact"></select>
-                <button id="btn-clear-cache" class="ui-btn ui-btn--secondary" type="button" data-i18n="actionClear">
-                  Clear
-                </button>
-              </div>
+              <select id="select-cache-limit" class="ui-select setting-select"></select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label" data-i18n="optionsCacheSitesLabel">Site cache</span>
+              <span id="cache-sites-summary" class="setting-hint tabular" data-i18n="optionsCacheSitesEmpty">No cached sites yet</span>
+            </div>
+            <div class="setting-control">
+              <a
+                id="link-cache-sites"
+                class="ui-btn ui-btn--secondary"
+                href="cache.html"
+                data-i18n="optionsCacheSitesManage"
+              >
+                Manage sites
+              </a>
             </div>
           </div>
 
@@ -220,22 +255,6 @@
         </div>
       </section>
     </main>
-
-    <dialog
-      id="confirm-dialog"
-      class="ui-dialog"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby="confirm-dialog-desc"
-    >
-      <h2 id="confirm-dialog-title" class="ui-dialog-title" data-dialog-title></h2>
-      <p id="confirm-dialog-desc" class="ui-dialog-desc" data-dialog-desc></p>
-      <div class="ui-dialog-actions">
-        <button type="button" class="ui-btn ui-btn--secondary" data-dialog-cancel data-i18n="actionCancel">Cancel</button>
-        <button type="button" class="ui-btn ui-btn--danger" data-dialog-confirm data-i18n="actionConfirm">Confirm</button>
-      </div>
-    </dialog>
 
     <script type="module" src="options.js"></script>
   </body>

@@ -20,7 +20,9 @@ if (!window.__youCanReadController) {
         message.targetLanguageLabel,
         message.sessionId,
         message.modelId,
-        message.mode ?? "toggle"
+        message.mode ?? "toggle",
+        message.translationStyle,
+        message.styleCacheBehavior
       );
       sendResponse({ ok: true });
       return;
@@ -34,6 +36,12 @@ if (!window.__youCanReadController) {
 
     if (message.type === "RESTORE_PAGE_ORIGINAL") {
       controller.handleRestoreOriginal();
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.type === "CACHE_INVALIDATED") {
+      controller.handleCacheInvalidated(message.domain);
       sendResponse({ ok: true });
       return;
     }

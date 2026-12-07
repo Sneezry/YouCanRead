@@ -13,10 +13,13 @@ import {
 } from "../src/content/blockIdentity.js";
 import type { ExtractedPlaceholder, ExtractedTextBlock } from "../src/content/domExtractor.js";
 import {
+  clearSessionCachesForDomain,
   getOriginUiIdentityCacheFromSession,
   getRouteIdentityCacheFromSession,
   mergeOriginUiIdentityCacheInSession,
-  mergeRouteIdentityCacheInSession
+  mergeRouteIdentityCacheInSession,
+  setCachedBriefInSession,
+  getCachedBriefFromSession
 } from "../src/shared/storage.js";
 import type { TextBlockRole } from "../src/shared/types.js";
 
@@ -794,5 +797,95 @@ describe("hover menu unmount/remount 3-tier identity matching", () => {
     const blockB = makeBlock("sub-b", btnB, "ui");
     const ids = computeBlockIdentities([blockA, blockB]);
     expect(ids.get(blockA)!.structuralId).not.toBe(ids.get(blockB)!.structuralId);
+  });
+
+  it("isolates read-only fallback buckets from primary writes and clears domain session caches selectively", async () => {
+    installMockChromeSessionStorage();
+
+    const doc = new FakeDocument();
+    const article = new FakeElement("article", {}, doc);
+    const p1 = new FakeElement("p", {}, doc).append(
+      "Switching translation styles should never copy fallback translations into the new style cache."
+    );
+    const p2 = new FakeElement("p", {}, doc).append(
+      "A second paragraph cached only via L3 content fallback stays memory-only."
+    );
+    article.append(p1, p2);
+
+    const b1 = makeBlock("p1", p1, "paragraph");
+    const b2 = makeBlock("p2", p2, "paragraph");
+    const ids = computeBlockIdentities([b1, b2]);
+    const id1 = ids.get(b1)!;
+    const id2 = ids.get(b2)!;
+
+    // Serialize a balanced-style entry as fallback for humorous scope
+    const seedCache = new TranslationIdentityCache();
+    seedCache.set(DEFAULT_SCOPE, id1, "切换风格不应污染新风格缓存（平衡）。");
+    const balancedEntries = seedCache.drainPendingWrites(DEFAULT_SCOPE).routeEntries;
+
+    const humorousScope: IdentityCacheScope = {
+      routeScopeKey: `${DEFAULT_SCOPE.routeScopeKey}::style=humorous`,
+      originUiScopeKey: `${DEFAULT_SCOPE.originUiScopeKey}::style=humorous`
+    };
+
+    const cache = new TranslationIdentityCache();
+    cache.hydrate(humorousScope, {
+      routeEntries: [],
+      originUiEntries: [],
+      fallbackRouteEntries: balancedEntries,
+      fallbackOriginUiEntries: []
+    });
+
+    // Fallback hit resolves cleanly with fromFallback=true and does NOT queue writes
+    const fbHit = cache.lookup(humorousScope, id1);
+    expect(fbHit?.translated).toBe("切换风格不应污染新风格缓存（平衡）。");
+    expect(fbHit?.fromFallback).toBe(true);
+
+    // setFallback stores memory-only L3 fallback without queuing writes
+    cache.setFallback(humorousScope, id2, "仅内存保存的兜底译文。");
+    const l3FbHit = cache.lookup(humorousScope, id2);
+    expect(l3FbHit?.translated).toBe("仅内存保存的兜底译文。");
+    expect(l3FbHit?.fromFallback).toBe(true);
+
+    const pending = cache.drainPendingWrites(humorousScope);
+    expect(pending.routeEntries).toEqual([]);
+    expect(pending.originUiEntries).toEqual([]);
+
+    // Re-hydrating with empty fallback entries (e.g. switching to "update") clears fallback buckets
+    cache.hydrate(humorousScope, {
+      routeEntries: [],
+      originUiEntries: [],
+      fallbackRouteEntries: [],
+      fallbackOriginUiEntries: []
+    });
+    expect(cache.lookup(humorousScope, id1)).toBeNull();
+    expect(cache.lookup(humorousScope, id2)).toBeNull();
+
+    // Session cache domain clearing removes matching domain only
+    await mergeRouteIdentityCacheInSession("https://alpha.test/p1::zh-CN::gpt-5", balancedEntries);
+    await mergeRouteIdentityCacheInSession("https://beta.test/p1::zh-CN::gpt-5", balancedEntries);
+    await setCachedBriefInSession("https://alpha.test/p1::zh-CN", {
+      domain: "Alpha",
+      summary: "Alpha",
+      tone: "Neutral",
+      styleRules: [],
+      glossary: []
+    });
+    await setCachedBriefInSession("https://beta.test/p1::zh-CN", {
+      domain: "Beta",
+      summary: "Beta",
+      tone: "Neutral",
+      styleRules: [],
+      glossary: []
+    });
+
+    const removed = await clearSessionCachesForDomain("alpha.test");
+    expect(removed).toBeGreaterThanOrEqual(2);
+    expect(await getRouteIdentityCacheFromSession("https://alpha.test/p1::zh-CN::gpt-5")).toEqual([]);
+    expect(await getCachedBriefFromSession("https://alpha.test/p1::zh-CN")).toBeNull();
+    expect(
+      await getRouteIdentityCacheFromSession("https://beta.test/p1::zh-CN::gpt-5")
+    ).toHaveLength(1);
+    expect(await getCachedBriefFromSession("https://beta.test/p1::zh-CN")).not.toBeNull();
   });
 });

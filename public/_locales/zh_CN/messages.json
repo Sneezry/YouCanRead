@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "设置"
   },
+  "navCache": {
+    "message": "站点缓存"
+  },
   "navUsage": {
     "message": "用量"
   },
@@ -185,6 +188,48 @@
   "optionsContextMenuPrefix": {
     "message": "右键菜单："
   },
+  "optionsStyleLabel": {
+    "message": "翻译风格"
+  },
+  "optionsStyleBalanced": {
+    "message": "自动"
+  },
+  "optionsStyleBalancedHint": {
+    "message": "贴合网页原有语气自然翻译"
+  },
+  "optionsStyleProfessional": {
+    "message": "严谨专业"
+  },
+  "optionsStyleProfessionalHint": {
+    "message": "各类页面均保持书面、准确、克制"
+  },
+  "optionsStyleCasual": {
+    "message": "轻松自然"
+  },
+  "optionsStyleCasualHint": {
+    "message": "更口语流畅，技术文档仍保持准确"
+  },
+  "optionsStyleHumorous": {
+    "message": "风趣幽默"
+  },
+  "optionsStyleHumorousHint": {
+    "message": "文档严谨、博客轻松、帖子更风趣"
+  },
+  "optionsStyleCacheLabel": {
+    "message": "风格缓存"
+  },
+  "optionsStyleCacheReuse": {
+    "message": "复用其他风格"
+  },
+  "optionsStyleCacheReuseHint": {
+    "message": "新风格无缓存时沿用已有译文"
+  },
+  "optionsStyleCacheUpdate": {
+    "message": "按新风格重译"
+  },
+  "optionsStyleCacheUpdateHint": {
+    "message": "各风格独立缓存，切回原风格无需重译"
+  },
   "optionsCacheLabel": {
     "message": "翻译缓存"
   },
@@ -227,6 +272,236 @@
   },
   "optionsCacheCleared": {
     "message": "已清空缓存"
+  },
+  "optionsCacheSitesLabel": {
+    "message": "站点缓存"
+  },
+  "optionsCacheSitesEmpty": {
+    "message": "暂无已缓存的站点"
+  },
+  "optionsCacheSitesCountOne": {
+    "message": "已缓存 1 个站点"
+  },
+  "optionsCacheSitesCountMany": {
+    "message": "已缓存 $COUNT$ 个站点",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "optionsCacheSitesManage": {
+    "message": "管理站点"
+  },
+  "cachePageTitle": {
+    "message": "站点缓存 · YouCanRead"
+  },
+  "cacheHeading": {
+    "message": "站点缓存"
+  },
+  "cacheActionClearAll": {
+    "message": "清空全部"
+  },
+  "cacheLoadingAria": {
+    "message": "正在加载站点缓存"
+  },
+  "cacheOverviewAria": {
+    "message": "缓存总览"
+  },
+  "cacheEmptyTitle": {
+    "message": "暂无已缓存的站点"
+  },
+  "cacheEmptyDesc": {
+    "message": "翻译任意网页后，已缓存的站点会显示在这里。"
+  },
+  "cacheDisabledTitle": {
+    "message": "翻译缓存已关闭"
+  },
+  "cacheDisabledDesc": {
+    "message": "在设置中开启翻译缓存后，译文会按站点保存在本地。"
+  },
+  "cacheMetricSites": {
+    "message": "已缓存站点"
+  },
+  "cacheMetricUsed": {
+    "message": "已用空间"
+  },
+  "cacheMetricLimit": {
+    "message": "缓存上限"
+  },
+  "cacheMetricPages": {
+    "message": "已缓存页面"
+  },
+  "cacheMetricUsedRawTitle": {
+    "message": "实际占用 $COMPRESSED$（压缩前 $RAW$）",
+    "placeholders": {
+      "compressed": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "raw": {
+        "content": "$2",
+        "example": "4.8 MB"
+      }
+    }
+  },
+  "cacheMetricHitsOne": {
+    "message": "命中缓存 1 次"
+  },
+  "cacheMetricHitsMany": {
+    "message": "命中缓存 $COUNT$ 次",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "24"
+      }
+    }
+  },
+  "cacheSectionSites": {
+    "message": "按站点"
+  },
+  "cacheSitesTableAria": {
+    "message": "按站点缓存列表"
+  },
+  "cacheSearchPlaceholder": {
+    "message": "按域名筛选…"
+  },
+  "cacheSearchAria": {
+    "message": "按域名筛选已缓存站点"
+  },
+  "cacheFilterStyleAria": {
+    "message": "按翻译风格筛选"
+  },
+  "cacheFilterAllStyles": {
+    "message": "全部风格"
+  },
+  "cacheSortAria": {
+    "message": "排序方式"
+  },
+  "cacheSortSize": {
+    "message": "占用从大到小"
+  },
+  "cacheSortRecent": {
+    "message": "最近使用"
+  },
+  "cacheSortDomain": {
+    "message": "域名（A–Z）"
+  },
+  "cacheFilteredEmpty": {
+    "message": "没有匹配的站点"
+  },
+  "cacheFilteredEmptyForQuery": {
+    "message": "未找到匹配“$QUERY$”的站点",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "cacheClearFilters": {
+    "message": "清除筛选"
+  },
+  "cacheColSite": {
+    "message": "站点"
+  },
+  "cacheColStyles": {
+    "message": "风格"
+  },
+  "cacheColPages": {
+    "message": "页面"
+  },
+  "cacheColSize": {
+    "message": "大小"
+  },
+  "cacheColLastUsed": {
+    "message": "最近"
+  },
+  "cacheColActions": {
+    "message": "操作"
+  },
+  "cacheSiteCountOne": {
+    "message": "1 个站点"
+  },
+  "cacheSiteCountMany": {
+    "message": "$COUNT$ 个站点",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "cacheShowingRange": {
+    "message": "已显示 $SHOWN$ / $TOTAL$ 个站点",
+    "placeholders": {
+      "shown": {
+        "content": "$1",
+        "example": "100"
+      },
+      "total": {
+        "content": "$2",
+        "example": "240"
+      }
+    }
+  },
+  "cacheShowMore": {
+    "message": "显示更多"
+  },
+  "cacheDomainLocalFiles": {
+    "message": "本地文件"
+  },
+  "cacheDomainEntriesOne": {
+    "message": "1 条缓存记录"
+  },
+  "cacheDomainEntriesMany": {
+    "message": "$COUNT$ 条缓存记录",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "cacheDomainClearAria": {
+    "message": "清除 $DOMAIN$ 的缓存",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainTitle": {
+    "message": "清除 $DOMAIN$ 的缓存？",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainDesc": {
+    "message": "将删除 $DOMAIN$ 下的全部译文缓存、页面摘要与术语表。",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainConfirm": {
+    "message": "清除站点缓存"
+  },
+  "cacheDomainCleared": {
+    "message": "已清除 $DOMAIN$ 的缓存",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
   },
   "optionsUsageLabel": {
     "message": "Token 用量"
@@ -315,6 +590,21 @@
   },
   "popupErrorTitle": {
     "message": "翻译未完成"
+  },
+  "popupSiteCacheSize": {
+    "message": "本站缓存：$SIZE$",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "128 KB"
+      }
+    }
+  },
+  "popupSiteCacheClear": {
+    "message": "清除"
+  },
+  "popupSiteCacheCleared": {
+    "message": "已清除本站缓存"
   },
   "usagePageTitle": {
     "message": "用量 · YouCanRead"

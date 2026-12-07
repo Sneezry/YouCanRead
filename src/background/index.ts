@@ -11,9 +11,14 @@ import {
 import { contextStageToProgress } from "../shared/progress.js";
 import { KEEPALIVE_PORT_NAME } from "../shared/runtimeMessaging.js";
 import {
+  clearAllSessionTranslationCaches,
+  clearSessionCachesForDomain,
   ensureInitialSettings,
   getCachedBriefFromSession,
   getDeviceFlowState,
+  getMergedOriginUiIdentityCacheFromSession,
+  getMergedRouteIdentityCacheFromSession,
+  getMostRecentBriefFromSession,
   getOriginGlossaryFromSession,
   getOriginUiCacheFromSession,
   getOriginUiIdentityCacheFromSession,
@@ -34,6 +39,12 @@ import {
   getTokenUsageStore,
   recordTokenUsageEvent
 } from "../shared/tokenStats.js";
+import {
+  getFallbackTranslationStyles,
+  getStyleCacheSuffix,
+  normalizeStyleCacheBehavior,
+  normalizeTranslationStyle
+} from "../shared/translationStyle.js";
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -41,9 +52,16 @@ import type {
   ModelOption,
   PageDigest,
   TranslationBrief,
+  TranslationStyle,
   TriggerTranslationMode
 } from "../shared/types.js";
-import { extractOriginSafe, extractRouteSignature } from "../shared/urlRoute.js";
+import {
+  extractDomainFromCacheKey,
+  extractDomainFromUrl,
+  extractOriginSafe,
+  extractRouteSignature,
+  normalizeCacheDomain
+} from "../shared/urlRoute.js";
 import { analyzePageContext } from "./contextAnalyzer.js";
 import {
   CONTEXT_MENU_ID,
@@ -224,20 +242,26 @@ function abortTabSessions(tabId: number): void {
   void tabProgressTracker.clearTab(tabId);
 }
 
-function buildUiCacheKey(origin: string, targetLanguage: string, modelId: string): string | null {
+function buildUiCacheKey(
+  origin: string,
+  targetLanguage: string,
+  modelId: string,
+  translationStyle?: TranslationStyle
+): string | null {
   const safeOrigin = extractOriginSafe(origin);
   if (!safeOrigin) return null;
-  return `${safeOrigin}::${targetLanguage}::${modelId || "default"}`;
+  return `${safeOrigin}::${targetLanguage}::${modelId || "default"}${getStyleCacheSuffix(translationStyle)}`;
 }
 
 function buildRouteIdentityScopeKey(
   routeKey: string,
   targetLanguage: string,
-  modelId: string
+  modelId: string,
+  translationStyle?: TranslationStyle
 ): string | null {
   const trimmed = routeKey.trim();
   if (!trimmed) return null;
-  return `${trimmed}::${targetLanguage}::${modelId || "default"}`;
+  return `${trimmed}::${targetLanguage}::${modelId || "default"}${getStyleCacheSuffix(translationStyle)}`;
 }
 
 async function sendTabMessageWithInjection(tabId: number, message: ContentMessage): Promise<void> {
@@ -339,6 +363,8 @@ async function startTabTranslation(
       targetLanguage: targetLang.code,
       targetLanguageLabel: getTargetLanguageLabel(targetLang.code),
       modelId: selectedModel,
+      translationStyle: settings.translationStyle,
+      styleCacheBehavior: settings.styleCacheBehavior,
       sessionId,
       mode: options.mode
     });
@@ -475,17 +501,131 @@ function getBriefFromMemory(urlKey: string, maxSizeMb: number): TranslationBrief
   return cached.brief;
 }
 
+function getFallbackBriefFromMemory(
+  fallbackUrlKeys: string[],
+  maxSizeMb: number
+): TranslationBrief | null {
+  let bestKey = "";
+  let best: CachedBriefEntry | null = null;
+  for (const key of fallbackUrlKeys) {
+    const entry = briefUrlCache.get(key);
+    if (!entry) continue;
+    if (!best || entry.lastUsedAt > best.lastUsedAt) {
+      best = entry;
+      bestKey = key;
+    }
+  }
+  if (!best) return null;
+  const now = Date.now();
+  if (maxSizeMb > 0 && now - best.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+    best.lastUsedAt = now;
+    void getPersistentCache().getBrief(bestKey, maxSizeMb).catch(() => {});
+  }
+  return best.brief;
+}
+
+function clearBriefMemoryForDomain(domain: string): void {
+  const target = normalizeCacheDomain(domain);
+  if (!target) return;
+  for (const key of Array.from(briefUrlCache.keys())) {
+    if (extractDomainFromCacheKey(key) === target) {
+      briefUrlCache.delete(key);
+    }
+  }
+}
+
+async function broadcastCacheInvalidated(domain?: string): Promise<void> {
+  if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") return;
+  const target = domain ? normalizeCacheDomain(domain) : "";
+  const message: ContentMessage = target
+    ? { type: "CACHE_INVALIDATED", domain: target }
+    : { type: "CACHE_INVALIDATED" };
+  try {
+    const tabs = await chrome.tabs.query({});
+    await Promise.allSettled(
+      tabs
+        .filter((tab) => {
+          if (typeof tab.id !== "number") return false;
+          if (!target || !tab.url) return true;
+          const tabDomain = extractDomainFromUrl(tab.url);
+          return !tabDomain || tabDomain === target;
+        })
+        .map((tab) => chrome.tabs.sendMessage(tab.id!, message).catch(() => {}))
+    );
+  } catch {
+    // Non-fatal best-effort notification
+  }
+}
+
+async function resolveCachedBrief(params: {
+  routeKey: string;
+  targetLanguage: string;
+  translationStyle: TranslationStyle;
+  allowFallback: boolean;
+  maxSizeMb: number;
+}): Promise<TranslationBrief | null> {
+  const { routeKey, targetLanguage, translationStyle, allowFallback, maxSizeMb } = params;
+  const primaryKey = `${routeKey}::${targetLanguage}${getStyleCacheSuffix(translationStyle)}`;
+
+  const primaryMem = getBriefFromMemory(primaryKey, maxSizeMb);
+  if (primaryMem) {
+    return primaryMem;
+  }
+
+  const fallbackKeys = allowFallback
+    ? getFallbackTranslationStyles(translationStyle).map(
+        (style) => `${routeKey}::${targetLanguage}${getStyleCacheSuffix(style)}`
+      )
+    : [];
+
+  if (maxSizeMb > 0) {
+    const persistentResult = await getPersistentCache().getBriefWithFallback(
+      primaryKey,
+      fallbackKeys,
+      maxSizeMb
+    );
+    if (persistentResult) {
+      if (!persistentResult.isFallback) {
+        rememberBriefInMemory(primaryKey, persistentResult.brief);
+      }
+      return persistentResult.brief;
+    }
+    if (allowFallback) {
+      const memFallback = getFallbackBriefFromMemory(fallbackKeys, maxSizeMb);
+      if (memFallback) return memFallback;
+    }
+    return null;
+  }
+
+  const sessionPrimary = await getCachedBriefFromSession(primaryKey);
+  if (sessionPrimary) {
+    rememberBriefInMemory(primaryKey, sessionPrimary);
+    return sessionPrimary;
+  }
+  if (allowFallback) {
+    const memFallback = getFallbackBriefFromMemory(fallbackKeys, 0);
+    if (memFallback) return memFallback;
+    const sessionFallback = await getMostRecentBriefFromSession(fallbackKeys);
+    if (sessionFallback) return sessionFallback;
+  }
+  return null;
+}
+
 async function handlePreparePageContext(
   tabId: number | undefined,
   sessionId: string,
   targetLanguage: string,
   digest: PageDigest,
-  reason: "initial" | "spa-navigation" = "initial"
+  reason: "initial" | "spa-navigation" = "initial",
+  requestedStyle?: TranslationStyle
 ): Promise<TranslationBrief> {
   const settings = await getSettings();
   if (!settings.auth?.accessToken) {
     throw new Error(t("errorLoginRequired"));
   }
+
+  const translationStyle = normalizeTranslationStyle(requestedStyle ?? settings.translationStyle);
+  const allowStyleFallback = settings.styleCacheBehavior === "reuse";
 
   rememberSessionPageMeta(sessionId, {
     url: digest.url,
@@ -494,23 +634,20 @@ async function handlePreparePageContext(
   });
 
   const routeSig = extractRouteSignature(digest.url);
-  const urlKey = `${routeSig.normalizedKey}::${targetLanguage}`;
-  const cachedBrief = getBriefFromMemory(urlKey, settings.cacheMaxSizeMb);
+  const urlKey = `${routeSig.normalizedKey}::${targetLanguage}${getStyleCacheSuffix(translationStyle)}`;
+  const cachedBrief = await resolveCachedBrief({
+    routeKey: routeSig.normalizedKey,
+    targetLanguage,
+    translationStyle,
+    allowFallback: allowStyleFallback,
+    maxSizeMb: settings.cacheMaxSizeMb
+  });
   if (cachedBrief) {
     settleBriefDeferred(tabId, sessionId, cachedBrief);
     return cachedBrief;
   }
 
   const persistent = getPersistentCache();
-  const persistedBrief =
-    settings.cacheMaxSizeMb > 0
-      ? await persistent.getBrief(urlKey, settings.cacheMaxSizeMb)
-      : await getCachedBriefFromSession(urlKey);
-  if (persistedBrief) {
-    rememberBriefInMemory(urlKey, persistedBrief);
-    settleBriefDeferred(tabId, sessionId, persistedBrief);
-    return persistedBrief;
-  }
 
   const model = resolveSelectedModel(
     settings.selectedModel,
@@ -532,6 +669,7 @@ async function handlePreparePageContext(
       auth: settings.auth,
       model,
       targetLanguage,
+      translationStyle,
       digest,
       knownGlossary,
       initialInitiator: reason === "spa-navigation" ? "agent" : "user",
@@ -600,7 +738,8 @@ async function handleGetTabContext(
   tabId: number | undefined,
   sessionId: string,
   targetLanguage: string,
-  tabUrl?: string
+  tabUrl?: string,
+  requestedStyle?: TranslationStyle
 ): Promise<TranslationBrief | null> {
   const deferred = sessionBriefDeferreds.get(briefKey(tabId, sessionId));
   if (deferred) {
@@ -610,21 +749,18 @@ async function handleGetTabContext(
 
   // Fallback for sub-frames when SW restarted after the top frame persisted its brief
   if (tabUrl) {
-    const routeSig = extractRouteSignature(tabUrl);
-    const urlKey = `${routeSig.normalizedKey}::${targetLanguage}`;
     const settings = await getSettings();
-    const cachedBrief = getBriefFromMemory(urlKey, settings.cacheMaxSizeMb);
-    if (cachedBrief) {
-      return cachedBrief;
-    }
-    const persisted =
-      settings.cacheMaxSizeMb > 0
-        ? await getPersistentCache().getBrief(urlKey, settings.cacheMaxSizeMb)
-        : await getCachedBriefFromSession(urlKey);
-    if (persisted) {
-      rememberBriefInMemory(urlKey, persisted);
-      return persisted;
-    }
+    const translationStyle = normalizeTranslationStyle(
+      requestedStyle ?? settings.translationStyle
+    );
+    const routeSig = extractRouteSignature(tabUrl);
+    return resolveCachedBrief({
+      routeKey: routeSig.normalizedKey,
+      targetLanguage,
+      translationStyle,
+      allowFallback: settings.styleCacheBehavior === "reuse",
+      maxSizeMb: settings.cacheMaxSizeMb
+    });
   }
 
   return null;
@@ -722,13 +858,29 @@ async function handleMessage(
       return { ok: true, data: next };
     }
 
+    case "SET_TRANSLATION_STYLE": {
+      const style = normalizeTranslationStyle(request.style);
+      const next = await saveSettings({ translationStyle: style });
+      return { ok: true, data: next };
+    }
+
+    case "SET_STYLE_CACHE_BEHAVIOR": {
+      const behavior = normalizeStyleCacheBehavior(request.behavior);
+      const next = await saveSettings({ styleCacheBehavior: behavior });
+      return { ok: true, data: next };
+    }
+
     case "SET_CACHE_MAX_SIZE_MB": {
       const limitMb = normalizeCacheMaxSizeMb(request.maxSizeMb);
       const next = await saveSettings({ cacheMaxSizeMb: limitMb });
       if (limitMb === 0) {
         briefUrlCache.clear();
+        await clearAllSessionTranslationCaches();
       }
       const stats = await getPersistentCache().enforceLimit(next.cacheMaxSizeMb);
+      if (limitMb === 0) {
+        void broadcastCacheInvalidated();
+      }
       return { ok: true, data: { settings: next, stats } };
     }
 
@@ -738,10 +890,56 @@ async function handleMessage(
       return { ok: true, data: stats };
     }
 
+    case "GET_CACHE_DOMAINS": {
+      const settings = await getSettings();
+      const persistent = getPersistentCache();
+      const [stats, domains] = await Promise.all([
+        persistent.getStats(settings.cacheMaxSizeMb),
+        persistent.listDomains()
+      ]);
+      return { ok: true, data: { stats, domains } };
+    }
+
+    case "GET_DOMAIN_CACHE_INFO": {
+      const summary = await getPersistentCache().getDomainSummary(request.domain);
+      return { ok: true, data: summary };
+    }
+
+    case "CLEAR_DOMAIN_CACHE": {
+      const targetDomain = normalizeCacheDomain(request.domain);
+      const settings = await getSettings();
+      const persistent = getPersistentCache();
+      if (!targetDomain) {
+        const [stats, domains] = await Promise.all([
+          persistent.getStats(settings.cacheMaxSizeMb),
+          persistent.listDomains()
+        ]);
+        return { ok: true, data: { domain: "", deletedCount: 0, stats, domains } };
+      }
+      clearBriefMemoryForDomain(targetDomain);
+      const [sessionRemoved, persistentResult] = await Promise.all([
+        clearSessionCachesForDomain(targetDomain),
+        persistent.clearDomain(targetDomain, settings.cacheMaxSizeMb)
+      ]);
+      const domains = await persistent.listDomains();
+      void broadcastCacheInvalidated(targetDomain);
+      return {
+        ok: true,
+        data: {
+          domain: targetDomain,
+          deletedCount: persistentResult.deletedCount + sessionRemoved,
+          stats: persistentResult.stats,
+          domains
+        }
+      };
+    }
+
     case "CLEAR_PERSISTENT_CACHE": {
       const settings = await getSettings();
       briefUrlCache.clear();
+      await clearAllSessionTranslationCaches();
       const stats = await getPersistentCache().clearAll(settings.cacheMaxSizeMb);
+      void broadcastCacheInvalidated();
       return { ok: true, data: stats };
     }
 
@@ -757,7 +955,8 @@ async function handleMessage(
           request.sessionId,
           request.targetLanguage,
           request.digest,
-          request.reason ?? "initial"
+          request.reason ?? "initial",
+          request.translationStyle
         )
       );
       return { ok: true, data: brief };
@@ -768,17 +967,22 @@ async function handleMessage(
         sender.tab?.id,
         request.sessionId,
         request.targetLanguage,
-        sender.tab?.url
+        sender.tab?.url,
+        request.translationStyle
       );
       return { ok: true, data: brief };
     }
 
     case "GET_ORIGIN_UI_CACHE": {
       const settings = await getSettings();
+      const translationStyle = normalizeTranslationStyle(
+        request.translationStyle ?? settings.translationStyle
+      );
       const cacheKey = buildUiCacheKey(
         request.origin,
         request.targetLanguage,
-        settings.selectedModel
+        settings.selectedModel,
+        translationStyle
       );
       if (!cacheKey) {
         return { ok: true, data: {} };
@@ -789,10 +993,14 @@ async function handleMessage(
 
     case "SAVE_ORIGIN_UI_CACHE": {
       const settings = await getSettings();
+      const translationStyle = normalizeTranslationStyle(
+        request.translationStyle ?? settings.translationStyle
+      );
       const cacheKey = buildUiCacheKey(
         request.origin,
         request.targetLanguage,
-        settings.selectedModel
+        settings.selectedModel,
+        translationStyle
       );
       if (cacheKey) {
         await mergeOriginUiCacheInSession(cacheKey, request.entries);
@@ -803,35 +1011,85 @@ async function handleMessage(
     case "GET_IDENTITY_CACHE": {
       const settings = await getSettings();
       const modelId = settings.selectedModel || "default";
+      const translationStyle = normalizeTranslationStyle(
+        request.translationStyle ?? settings.translationStyle
+      );
+      const allowFallback = settings.styleCacheBehavior === "reuse";
       const routeScopeKey = buildRouteIdentityScopeKey(
         request.routeKey,
         request.targetLanguage,
-        modelId
+        modelId,
+        translationStyle
       );
-      const originScopeKey = buildUiCacheKey(request.origin, request.targetLanguage, modelId);
-      const persistent = getPersistentCache();
-      const [routeEntries, originUiEntries] =
-        settings.cacheMaxSizeMb > 0
-          ? await Promise.all([
-              routeScopeKey
-                ? persistent.getRouteEntries(routeScopeKey, settings.cacheMaxSizeMb)
-                : Promise.resolve([]),
-              originScopeKey
-                ? persistent.getOriginUiEntries(originScopeKey, settings.cacheMaxSizeMb)
-                : Promise.resolve([])
-            ])
-          : await Promise.all([
-              routeScopeKey ? getRouteIdentityCacheFromSession(routeScopeKey) : Promise.resolve([]),
-              originScopeKey
-                ? getOriginUiIdentityCacheFromSession(originScopeKey)
-                : Promise.resolve([])
-            ]);
+      const originScopeKey = buildUiCacheKey(
+        request.origin,
+        request.targetLanguage,
+        modelId,
+        translationStyle
+      );
+
+      const fallbackStyles = allowFallback ? getFallbackTranslationStyles(translationStyle) : [];
+      const fallbackRouteKeys = fallbackStyles
+        .map((s) => buildRouteIdentityScopeKey(request.routeKey, request.targetLanguage, modelId, s))
+        .filter((k): k is string => Boolean(k));
+      const fallbackOriginKeys = fallbackStyles
+        .map((s) => buildUiCacheKey(request.origin, request.targetLanguage, modelId, s))
+        .filter((k): k is string => Boolean(k));
+
+      if (settings.cacheMaxSizeMb > 0) {
+        const persistent = getPersistentCache();
+        const [routeResult, originResult] = await Promise.all([
+          routeScopeKey
+            ? persistent.getRouteEntriesWithFallback(
+                routeScopeKey,
+                fallbackRouteKeys,
+                settings.cacheMaxSizeMb
+              )
+            : Promise.resolve({ primary: [], fallback: [] }),
+          originScopeKey
+            ? persistent.getOriginUiEntriesWithFallback(
+                originScopeKey,
+                fallbackOriginKeys,
+                settings.cacheMaxSizeMb
+              )
+            : Promise.resolve({ primary: [], fallback: [] })
+        ]);
+        return {
+          ok: true,
+          data: {
+            modelId,
+            translationStyle,
+            routeEntries: routeResult.primary,
+            originUiEntries: originResult.primary,
+            fallbackRouteEntries: routeResult.fallback,
+            fallbackOriginUiEntries: originResult.fallback
+          }
+        };
+      }
+
+      const [routeEntries, originUiEntries, fallbackRouteEntries, fallbackOriginUiEntries] =
+        await Promise.all([
+          routeScopeKey ? getRouteIdentityCacheFromSession(routeScopeKey) : Promise.resolve([]),
+          originScopeKey
+            ? getOriginUiIdentityCacheFromSession(originScopeKey)
+            : Promise.resolve([]),
+          fallbackRouteKeys.length > 0
+            ? getMergedRouteIdentityCacheFromSession(fallbackRouteKeys)
+            : Promise.resolve([]),
+          fallbackOriginKeys.length > 0
+            ? getMergedOriginUiIdentityCacheFromSession(fallbackOriginKeys)
+            : Promise.resolve([])
+        ]);
+
       return {
         ok: true,
         data: {
           modelId,
+          translationStyle,
           routeEntries,
-          originUiEntries
+          originUiEntries,
+          fallbackRouteEntries,
+          fallbackOriginUiEntries
         }
       };
     }
@@ -839,12 +1097,21 @@ async function handleMessage(
     case "SAVE_IDENTITY_CACHE": {
       const settings = await getSettings();
       const modelId = settings.selectedModel || "default";
+      const translationStyle = normalizeTranslationStyle(
+        request.translationStyle ?? settings.translationStyle
+      );
       const routeScopeKey = buildRouteIdentityScopeKey(
         request.routeKey,
         request.targetLanguage,
-        modelId
+        modelId,
+        translationStyle
       );
-      const originScopeKey = buildUiCacheKey(request.origin, request.targetLanguage, modelId);
+      const originScopeKey = buildUiCacheKey(
+        request.origin,
+        request.targetLanguage,
+        modelId,
+        translationStyle
+      );
       const safeOrigin = extractOriginSafe(request.origin);
 
       if (settings.cacheMaxSizeMb > 0) {
@@ -869,6 +1136,7 @@ async function handleMessage(
                 origin: safeOrigin,
                 targetLanguage: request.targetLanguage,
                 modelId,
+                translationStyle,
                 entries: request.routeEntries,
                 maxSizeMb: settings.cacheMaxSizeMb
               })
@@ -897,21 +1165,30 @@ async function handleMessage(
     case "LOOKUP_CONTENT_CACHE": {
       const settings = await getSettings();
       if (settings.cacheMaxSizeMb <= 0 || request.items.length === 0) {
-        return { ok: true, data: {} };
+        return { ok: true, data: { hits: {}, fallbackIds: [] } };
       }
       const safeOrigin = extractOriginSafe(request.origin);
       if (!safeOrigin) {
-        return { ok: true, data: {} };
+        return { ok: true, data: { hits: {}, fallbackIds: [] } };
       }
       const modelId = settings.selectedModel || "default";
-      const hits = await getPersistentCache().lookupContentEntries({
+      const translationStyle = normalizeTranslationStyle(
+        request.translationStyle ?? settings.translationStyle
+      );
+      const fallbackStyles =
+        settings.styleCacheBehavior === "reuse"
+          ? getFallbackTranslationStyles(translationStyle)
+          : [];
+      const result = await getPersistentCache().lookupContentEntriesWithFallback({
         origin: safeOrigin,
         targetLanguage: request.targetLanguage,
         modelId,
+        translationStyle,
+        fallbackStyles,
         items: request.items,
         maxSizeMb: settings.cacheMaxSizeMb
       });
-      return { ok: true, data: hits };
+      return { ok: true, data: result };
     }
 
     case "TRANSLATE_BATCH": {
@@ -924,6 +1201,9 @@ async function handleMessage(
           settings.selectedModel,
           settings.cachedModels,
           settings.auth.provider
+        );
+        const translationStyle = normalizeTranslationStyle(
+          request.payload.translationStyle ?? settings.translationStyle
         );
         const signal = getSessionAbortSignal(request.payload.sessionId, sender.tab?.id);
         const savedMeta = sessionPageMeta.get(request.payload.sessionId);
@@ -941,7 +1221,10 @@ async function handleMessage(
         return translateBatch({
           auth: settings.auth,
           model,
-          payload: request.payload,
+          payload: {
+            ...request.payload,
+            translationStyle
+          },
           signal,
           onUsage: (usage) => {
             void recordTokenUsageEvent({

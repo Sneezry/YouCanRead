@@ -288,3 +288,52 @@ body.popup-body {
 .popup-action-btn {
   flex: 1;
 }
+
+.popup-site-cache {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.popup-site-cache-text {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-site-cache-text--cleared {
+  color: var(--success);
+}
+
+.popup-site-cache-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease-out, opacity 150ms ease-out;
+}
+
+.popup-site-cache-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.popup-site-cache-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
