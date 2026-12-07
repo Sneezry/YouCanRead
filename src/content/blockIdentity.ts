@@ -264,8 +264,36 @@ export function fingerprint64(input: string): string {
   return `${hex1}${hex2}`;
 }
 
+function safeGetAttribute(el: Element, name: string): string | null {
+  if (
+    typeof Element !== "undefined" &&
+    el instanceof Element &&
+    typeof Element.prototype.getAttribute === "function"
+  ) {
+    return Element.prototype.getAttribute.call(el, name);
+  }
+  return typeof el.getAttribute === "function" ? el.getAttribute(name) : null;
+}
+
+function safeGetElementId(el: Element): string {
+  const attr = safeGetAttribute(el, "id");
+  if (typeof attr === "string") return attr;
+  return typeof el.id === "string" ? el.id : "";
+}
+
+function safeGetTagName(el: Element): string {
+  if (typeof el.tagName === "string") return el.tagName;
+  if (typeof Element !== "undefined" && el instanceof Element) {
+    const getter = Object.getOwnPropertyDescriptor(Element.prototype, "tagName")?.get;
+    if (getter) {
+      return String(getter.call(el));
+    }
+  }
+  return "";
+}
+
 export function isStableIdentifier(raw: string | null | undefined): boolean {
-  if (!raw) return false;
+  if (typeof raw !== "string" || !raw) return false;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 64) return false;
   if (/^\d+$/.test(trimmed)) return false;
@@ -278,7 +306,13 @@ export function isStableIdentifier(raw: string | null | undefined): boolean {
 }
 
 export function extractSemanticClasses(el: Element): string[] {
-  const rawClass = typeof el.className === "string" ? el.className : "";
+  const attrClass = safeGetAttribute(el, "class");
+  const rawClass =
+    typeof attrClass === "string"
+      ? attrClass
+      : typeof el.className === "string"
+        ? el.className
+        : "";
   if (!rawClass.trim()) return [];
 
   const tokens: string[] = [];
@@ -307,7 +341,7 @@ export function extractSemanticClasses(el: Element): string[] {
 }
 
 export function normalizeHrefPath(rawHref: string | null | undefined, baseUrl?: string): string {
-  if (!rawHref) return "";
+  if (typeof rawHref !== "string" || !rawHref) return "";
   const trimmed = rawHref.trim();
   if (
     !trimmed ||
@@ -395,9 +429,9 @@ function getElementOriginalText(
     }
     if (node.nodeType === 1) {
       const childEl = node as Element;
-      const tag = childEl.tagName;
+      const tag = safeGetTagName(childEl);
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "SVG" || tag === "NOSCRIPT") return;
-      if (childEl.getAttribute("data-youcanread-ui") === "true") return;
+      if (safeGetAttribute(childEl, "data-youcanread-ui") === "true") return;
       for (let c = childEl.firstChild; c; c = c.nextSibling) {
         walk(c);
         if (length >= maxChars) return;
@@ -413,11 +447,10 @@ function resolveAriaLabelledByToken(
   el: Element,
   getOriginalText?: (node: Text) => string | undefined
 ): string {
-  const raw = el.getAttribute("aria-labelledby")?.trim();
+  const raw = safeGetAttribute(el, "aria-labelledby")?.trim();
   if (!raw) return "";
   const doc = el.ownerDocument;
   if (!doc || typeof doc.getElementById !== "function") return "";
-
   const ids = raw.split(/\s+/).slice(0, 2);
   const resolved: string[] = [];
   for (const id of ids) {
@@ -434,7 +467,7 @@ function resolveAriaLabelledByToken(
       resolved.push(normalizeSiblingToken(origText));
       continue;
     }
-    const ariaLabel = target.getAttribute("aria-label")?.trim();
+    const ariaLabel = safeGetAttribute(target, "aria-label")?.trim();
     if (ariaLabel) {
       resolved.push(normalizeSiblingToken(ariaLabel.slice(0, 48)));
     }
@@ -450,7 +483,7 @@ function computeInlineSlotProfile(block: ExtractedTextBlock): string {
     let cur: Element | null = node.parentElement;
     let depth = 0;
     while (cur && cur !== block.container && depth < 4) {
-      chain.push(cur.tagName.toLowerCase());
+      chain.push(safeGetTagName(cur).toLowerCase());
       cur = cur.parentElement;
       depth++;
     }
@@ -466,8 +499,8 @@ function computeElementSignature(
   slotProfile: string,
   baseUrl?: string
 ): { signature: string; ariaRole: string } {
-  const tag = el.tagName.toLowerCase();
-  const ariaRole = el.getAttribute("role")?.trim().toLowerCase() ?? "";
+  const tag = safeGetTagName(el).toLowerCase();
+  const ariaRole = safeGetAttribute(el, "role")?.trim().toLowerCase() ?? "";
   const parts: string[] = [`t=${tag}`, `r=${role}`, `sp=${slotProfile}`];
 
   if (ariaRole) {
@@ -475,13 +508,14 @@ function computeElementSignature(
   }
 
   let hasStrongAttr = false;
-  if (isStableIdentifier(el.id)) {
-    parts.push(`id=${el.id.trim()}`);
+  const elementId = safeGetElementId(el);
+  if (isStableIdentifier(elementId)) {
+    parts.push(`id=${elementId.trim()}`);
     hasStrongAttr = true;
   }
 
   for (const attrName of STABLE_SEMANTIC_ATTRS) {
-    const val = el.getAttribute(attrName)?.trim();
+    const val = safeGetAttribute(el, attrName)?.trim();
     if (!val || val.length > 64) continue;
     if (attrName !== "type" && !isStableIdentifier(val)) continue;
     parts.push(`${attrName}=${val}`);
@@ -490,7 +524,7 @@ function computeElementSignature(
     }
   }
 
-  const ariaLabel = el.getAttribute("aria-label")?.trim();
+  const ariaLabel = safeGetAttribute(el, "aria-label")?.trim();
   if (ariaLabel && ariaLabel.toLowerCase() !== plainText.trim().toLowerCase()) {
     parts.push(`al=${normalizeSiblingToken(ariaLabel.slice(0, 60))}`);
     hasStrongAttr = true;
@@ -498,7 +532,7 @@ function computeElementSignature(
 
   const linkEl = tag === "a" ? el : typeof el.closest === "function" ? el.closest("a[href]") : null;
   if (linkEl && (linkEl === el || plainText.length <= 120)) {
-    const href = normalizeHrefPath(linkEl.getAttribute?.("href"), baseUrl);
+    const href = normalizeHrefPath(safeGetAttribute(linkEl, "href"), baseUrl);
     if (href) {
       parts.push(`href=${href}`);
     }
@@ -519,21 +553,22 @@ function describeAncestorNode(
   isImmediateParent: boolean,
   getOriginalText?: (node: Text) => string | undefined
 ): string | null {
-  const tag = el.tagName;
+  const tag = safeGetTagName(el);
   const lowerTag = tag.toLowerCase();
-  const ariaRole = el.getAttribute("role")?.trim().toLowerCase() ?? "";
-  const stableId = isStableIdentifier(el.id) ? el.id.trim() : "";
+  const ariaRole = safeGetAttribute(el, "role")?.trim().toLowerCase() ?? "";
+  const elementId = safeGetElementId(el);
+  const stableId = isStableIdentifier(elementId) ? elementId.trim() : "";
 
   const testId =
-    el.getAttribute("data-testid")?.trim() ||
-    el.getAttribute("data-test-id")?.trim() ||
-    el.getAttribute("data-slot")?.trim() ||
-    el.getAttribute("data-menu")?.trim() ||
-    el.getAttribute("data-popover")?.trim() ||
-    el.getAttribute("data-dropdown")?.trim() ||
+    safeGetAttribute(el, "data-testid")?.trim() ||
+    safeGetAttribute(el, "data-test-id")?.trim() ||
+    safeGetAttribute(el, "data-slot")?.trim() ||
+    safeGetAttribute(el, "data-menu")?.trim() ||
+    safeGetAttribute(el, "data-popover")?.trim() ||
+    safeGetAttribute(el, "data-dropdown")?.trim() ||
     "";
   const stableTestId = isStableIdentifier(testId) ? testId : "";
-  const ariaLabel = el.getAttribute("aria-label")?.trim() ?? "";
+  const ariaLabel = safeGetAttribute(el, "aria-label")?.trim() ?? "";
   const labelledBy = resolveAriaLabelledByToken(el, getOriginalText);
   const isCustomEl = lowerTag.includes("-");
   const isLandmark = LANDMARK_TAGS.has(tag) || SEMANTIC_ARIA_ROLES.has(ariaRole);
@@ -575,7 +610,8 @@ function computeAncestorSignature(
   while (current && hops < MAX_ANCESTOR_HOPS && segments.length < MAX_ANCESTOR_STEPS) {
     if (current.nodeType === 11 && "host" in current && (current as ShadowRoot).host) {
       const host = (current as ShadowRoot).host;
-      const hostDesc = describeAncestorNode(host, false, getOriginalText) ?? host.tagName.toLowerCase();
+      const hostDesc =
+        describeAncestorNode(host, false, getOriginalText) ?? safeGetTagName(host).toLowerCase();
       segments.push(`shadow(${hostDesc})`);
       current = host.parentNode;
       isImmediate = false;
@@ -585,7 +621,8 @@ function computeAncestorSignature(
 
     if (current.nodeType !== 1) break;
     const curEl = current as Element;
-    if (curEl.tagName === "BODY" || curEl.tagName === "HTML") break;
+    const curTag = safeGetTagName(curEl);
+    if (curTag === "BODY" || curTag === "HTML") break;
 
     const desc = describeAncestorNode(curEl, isImmediate, getOriginalText);
     if (desc) {
@@ -611,10 +648,10 @@ function findGroupContainer(container: Element, role: TextBlockRole, plainTextLe
   let fallbackList: Element | null = null;
 
   while (cur && hops < 4) {
-    const tag = cur.tagName;
+    const tag = safeGetTagName(cur);
     if (GROUP_BOUNDARY_TAGS.has(tag)) break;
 
-    const ariaRole = cur.getAttribute("role")?.trim().toLowerCase() ?? "";
+    const ariaRole = safeGetAttribute(cur, "role")?.trim().toLowerCase() ?? "";
     if (EXPLICIT_GROUP_TAGS.has(tag) || EXPLICIT_GROUP_ROLES.has(ariaRole)) {
       return cur;
     }
@@ -633,7 +670,8 @@ function findGroupContainer(container: Element, role: TextBlockRole, plainTextLe
   if (
     role === "ui" &&
     parent &&
-    !GROUP_BOUNDARY_TAGS.has(parent.tagName) &&
+    !GROUP_BOUNDARY_TAGS.has(safeGetTagName(parent)) &&
+    typeof parent.children?.length === "number" &&
     parent.children.length >= 2 &&
     parent.children.length <= 16
   ) {
@@ -655,8 +693,10 @@ function collectDomFallbackSiblingTokens(
 
   for (let child = groupContainer.firstElementChild; child && inspected < 20; child = child.nextElementSibling) {
     inspected++;
-    if (child === selfContainer || child.contains(selfContainer)) continue;
-    if (child.getAttribute("data-youcanread-ui") === "true") continue;
+    if (child === selfContainer || (typeof child.contains === "function" && child.contains(selfContainer))) {
+      continue;
+    }
+    if (safeGetAttribute(child, "data-youcanread-ui") === "true") continue;
     const raw = getElementOriginalText(child, getOriginalText, MAX_SIBLING_TOKEN_LEN + 20);
     if (!raw || raw.length > 80) continue;
     const norm = normalizeSiblingToken(raw);
@@ -742,7 +782,11 @@ export function computeBlockIdentities(
       }
       // Partial DOM update inside an already-translated menu: merge DOM fallback siblings
       // so newly mounted/untranslated items share the exact same sibling set as the initial pass.
-      if (siblingTokens.length < MAX_SIBLING_TOKENS && groupEl.children.length > members.length) {
+      if (
+        siblingTokens.length < MAX_SIBLING_TOKENS &&
+        typeof groupEl.children?.length === "number" &&
+        groupEl.children.length > members.length
+      ) {
         const domTokens = collectDomFallbackSiblingTokens(
           groupEl,
           block.container,

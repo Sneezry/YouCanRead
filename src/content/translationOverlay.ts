@@ -412,6 +412,7 @@ export function findTermOccurrencesInText(text: string, terms: string[]): TermMa
   const normalizedTerms: Array<{ term: string; lower: string; startsAscii: boolean; endsAscii: boolean }> = [];
   const seen = new Set<string>();
   for (const raw of terms) {
+    if (typeof raw !== "string") continue;
     const cleaned = raw.trim();
     if (cleaned.length < 2) continue;
     const lower = cleaned.toLowerCase();
@@ -1399,6 +1400,7 @@ export class TranslationOverlay {
         const deduped: string[] = [];
         const seen = new Set<string>();
         for (const raw of terms) {
+          if (typeof raw !== "string") continue;
           const cleaned = raw.trim();
           if (cleaned.length < 2) continue;
           const key = cleaned.toLowerCase();

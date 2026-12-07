@@ -69,6 +69,7 @@ const CONTEXT_TOOLS: ChatToolDefinition[] = [
 ];
 
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
+  if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -261,6 +262,7 @@ export function extractSearchHighlightTerms(
   const unique: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string) => {
+    if (typeof raw !== "string") return;
     const cleaned = raw.trim().replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, "").trim();
     if (cleaned.length < 2 || cleaned.length > 64) return;
     const key = cleaned.toLowerCase();
