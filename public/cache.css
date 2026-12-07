@@ -1,0 +1,130 @@
+/* Site cache page specifics (shared tokens & primitives live in ui.css) */
+
+.cache-content:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.cache-status:not([hidden]) {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.cache-skeleton-label {
+  width: 64px;
+  height: 14px;
+}
+
+.cache-skeleton-value {
+  width: 84px;
+  height: 26px;
+}
+
+/* Sites toolbar & table */
+.sites-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sites-search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.sites-select {
+  max-width: 190px;
+}
+
+.sites-table-wrap {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.sites-filtered-empty {
+  padding: 32px 24px;
+}
+
+.sites-table tbody tr {
+  transition: background-color 150ms ease-out;
+}
+
+.sites-table tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.site-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  max-width: 300px;
+}
+
+.site-domain {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.site-sub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.site-styles {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.site-actions-cell {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.site-clear-btn {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+
+.muted-value {
+  color: var(--text-tertiary);
+}
+
+/* Progressive chunking footer for very long site lists */
+.sites-pagination:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .sites-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sites-select {
+    max-width: none;
+  }
+
+  .site-cell {
+    max-width: 180px;
+  }
+
+  .sites-pagination:not([hidden]) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

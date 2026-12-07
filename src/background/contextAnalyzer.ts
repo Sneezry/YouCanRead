@@ -1,5 +1,9 @@
 import { t } from "../shared/i18n.js";
 import { getTargetLanguage } from "../shared/languages.js";
+import {
+  buildContextStyleGuidance,
+  normalizeTranslationStyle
+} from "../shared/translationStyle.js";
 import type {
   ContextProgressStage,
   GitHubAuthState,
@@ -7,7 +11,8 @@ import type {
   LlmTokenUsage,
   ModelOption,
   PageDigest,
-  TranslationBrief
+  TranslationBrief,
+  TranslationStyle
 } from "../shared/types.js";
 import {
   chatComplete,
@@ -196,8 +201,12 @@ function formatDigestForPrompt(digest: PageDigest, knownGlossary?: GlossaryEntry
   return lines.join("\n");
 }
 
-function buildContextSystemPrompt(targetLanguageCode: string): string {
+function buildContextSystemPrompt(
+  targetLanguageCode: string,
+  translationStyle?: TranslationStyle
+): string {
   const target = getTargetLanguage(targetLanguageCode);
+  const styleGuidance = buildContextStyleGuidance(translationStyle);
   return [
     `You are a senior localization architect preparing a translation brief to translate a webpage into ${target.englishName} (${target.nativeName}).`,
     "",
@@ -210,6 +219,8 @@ function buildContextSystemPrompt(targetLanguageCode: string): string {
     `- For web_search queries, include the franchise/domain name and "${target.searchHint}" to find official or wiki translations quickly.`,
     "- If the page is ordinary prose or all terminology is standard/obvious, do NOT call tools—return the JSON brief directly.",
     "- Batch independent lookups in parallel in a single turn whenever possible.",
+    "",
+    styleGuidance,
     "",
     "Final output MUST be a single valid JSON object (no surrounding commentary) with this exact schema:",
     "{",
@@ -232,6 +243,7 @@ export interface AnalyzeContextOptions {
   auth: GitHubAuthState;
   model: ModelOption;
   targetLanguage: string;
+  translationStyle?: TranslationStyle;
   digest: PageDigest;
   knownGlossary?: GlossaryEntry[];
   initialInitiator?: "user" | "agent";
@@ -329,6 +341,7 @@ async function runFallbackContextAnalysis(
   searchedTerms: string[]
 ): Promise<TranslationBrief> {
   const target = getTargetLanguage(opts.targetLanguage);
+  const styleGuidance = buildContextStyleGuidance(opts.translationStyle);
   const digestText = formatDigestForPrompt(opts.digest, opts.knownGlossary);
 
   const planRes = await chatComplete({
@@ -345,6 +358,7 @@ async function runFallbackContextAnalysis(
         role: "system",
         content: [
           `You analyze a webpage before translating it into ${target.englishName} (${target.nativeName}).`,
+          styleGuidance,
           "Return ONLY valid JSON with:",
           '{"domain":"...","summary":"...","tone":"...","styleRules":[...],"glossary":[{"source":"...","target":"...","note":"..."}],"searchQueries":[{"kind":"official"|"web","query":"...","term":"exact term on page"}]}',
           `Include up to 4 searchQueries ONLY if the page contains game/fiction/domain proper nouns whose official ${target.nativeName} translation should be verified online; otherwise leave searchQueries as [].`
@@ -426,6 +440,7 @@ async function runFallbackContextAnalysis(
         role: "system",
         content: [
           `Refine the translation brief for translating into ${target.englishName} (${target.nativeName}) using the web/knowledge lookup evidence.`,
+          styleGuidance,
           'Return ONLY valid JSON: {"domain":"...","summary":"...","tone":"...","styleRules":[...],"glossary":[{"source":"...","target":"...","note":"..."}]}'
         ].join("\n")
       },
@@ -443,6 +458,7 @@ async function runFallbackContextAnalysis(
 
 export async function analyzePageContext(opts: AnalyzeContextOptions): Promise<TranslationBrief> {
   const searchedTerms: string[] = [];
+  const style = normalizeTranslationStyle(opts.translationStyle);
 
   emitProgress(opts, {
     stage: "analyzing",
@@ -450,11 +466,11 @@ export async function analyzePageContext(opts: AnalyzeContextOptions): Promise<T
   });
 
   if (opts.model.supportsTools === false) {
-    return runFallbackContextAnalysis(opts, searchedTerms);
+    return runFallbackContextAnalysis({ ...opts, translationStyle: style }, searchedTerms);
   }
 
   const messages: ChatMessage[] = [
-    { role: "system", content: buildContextSystemPrompt(opts.targetLanguage) },
+    { role: "system", content: buildContextSystemPrompt(opts.targetLanguage, style) },
     { role: "user", content: formatDigestForPrompt(opts.digest, opts.knownGlossary) }
   ];
 

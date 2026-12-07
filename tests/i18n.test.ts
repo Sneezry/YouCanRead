@@ -12,8 +12,13 @@ import {
   t
 } from "../src/shared/i18n.js";
 import { formatContextMenuTitle } from "../src/shared/languages.js";
-import { DEFAULT_SETTINGS, getSettings, SETTINGS_KEY } from "../src/shared/storage.js";
+import { DEFAULT_SETTINGS, getSettings, saveSettings, SETTINGS_KEY } from "../src/shared/storage.js";
 import { formatRelativeTime } from "../src/shared/tokenStats.js";
+import {
+  getTranslationStyleHint,
+  getTranslationStyleLabel,
+  normalizeTranslationStyle
+} from "../src/shared/translationStyle.js";
 import type { ExtensionSettings } from "../src/shared/types.js";
 
 const ROOT_DIR = path.resolve(import.meta.dir, "..");
@@ -99,7 +104,7 @@ describe("Chrome _locales catalog integrity", () => {
       expect(enCatalog[key]).toBeDefined();
     }
 
-    for (const file of ["options.html", "popup.html", "usage.html"]) {
+    for (const file of ["options.html", "cache.html", "popup.html", "usage.html"]) {
       const html = fs.readFileSync(path.join(ROOT_DIR, "public", file), "utf8");
       expect(html).toMatch(/<html\s+lang="en"/);
       const attrs = [
@@ -232,10 +237,33 @@ describe("i18n runtime resolution, placeholders, and DOM hydration", () => {
 
     const initial = await getSettings();
     expect(initial.targetLanguage).toBe("ja");
+    expect(initial.translationStyle).toBe("balanced");
 
-    store.set(SETTINGS_KEY, { targetLanguage: "fr" });
+    store.set(SETTINGS_KEY, { targetLanguage: "fr", translationStyle: "humorous" });
     const saved = await getSettings();
     expect(saved.targetLanguage).toBe("fr");
+    expect(saved.translationStyle).toBe("humorous");
+
+    // Invalid stored style falls back cleanly to "balanced"
+    store.set(SETTINGS_KEY, { targetLanguage: "fr", translationStyle: "invalid-style" });
+    expect((await getSettings()).translationStyle).toBe("balanced");
+
+    const updated = await saveSettings({ translationStyle: "professional" });
+    expect(updated.translationStyle).toBe("professional");
+    expect(normalizeTranslationStyle("casual")).toBe("casual");
+    expect(normalizeTranslationStyle("unknown")).toBe("balanced");
+
+    setLocaleOverride("zh_CN");
+    expect(getTranslationStyleLabel("humorous")).toBe("风趣幽默");
+    expect(getTranslationStyleHint("humorous")).toContain("文档严谨");
+
+    setLocaleOverride("zh_TW");
+    expect(getTranslationStyleLabel("humorous")).toBe("風趣幽默");
+    expect(getTranslationStyleHint("humorous")).toContain("文件嚴謹");
+
+    setLocaleOverride("en");
+    expect(getTranslationStyleLabel("humorous")).toBe("Humorous");
+    expect(getTranslationStyleHint("humorous")).toContain("docs");
   });
 
   it("hydrates document lang, text, placeholder, aria-label, and title via applyI18nToDocument", () => {

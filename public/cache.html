@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title data-i18n="cachePageTitle">Site cache · YouCanRead</title>
+    <link rel="icon" type="image/svg+xml" href="icons/logo.svg" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="cache.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="app-header-left">
+          <a class="app-brand" href="options.html">
+            <img class="app-logo" src="icons/logo.svg" alt="" width="24" height="24" />
+            <span>YouCanRead</span>
+          </a>
+          <nav class="app-nav" aria-label="Main navigation" data-i18n-aria-label="navMainAria">
+            <a class="app-nav-link" href="options.html" data-i18n="navSettings">Settings</a>
+            <a class="app-nav-link" href="cache.html" aria-current="page" data-i18n="navCache">Site cache</a>
+            <a class="app-nav-link" href="usage.html" data-i18n="navUsage">Usage</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <div class="page-title-row">
+        <h1 class="page-title" data-i18n="cacheHeading">Site cache</h1>
+        <div id="cache-actions" class="app-header-actions" hidden>
+          <button
+            id="btn-clear-all"
+            class="ui-btn ui-btn--danger-ghost"
+            type="button"
+            data-i18n="cacheActionClearAll"
+          >
+            Clear all
+          </button>
+        </div>
+      </div>
+
+      <p id="cache-error" class="ui-error" role="alert" hidden></p>
+      <p id="cache-status" class="ui-status cache-status" role="status" aria-live="polite" hidden></p>
+
+      <div id="cache-loading" class="metric-strip" role="status" aria-live="polite">
+        <div class="metric-item">
+          <span class="ui-skeleton cache-skeleton-label" aria-hidden="true"></span>
+          <span class="ui-skeleton cache-skeleton-value" aria-hidden="true"></span>
+        </div>
+        <div class="metric-item">
+          <span class="ui-skeleton cache-skeleton-label" aria-hidden="true"></span>
+          <span class="ui-skeleton cache-skeleton-value" aria-hidden="true"></span>
+        </div>
+        <div class="metric-item">
+          <span class="ui-skeleton cache-skeleton-label" aria-hidden="true"></span>
+          <span class="ui-skeleton cache-skeleton-value" aria-hidden="true"></span>
+        </div>
+        <div class="metric-item">
+          <span class="ui-skeleton cache-skeleton-label" aria-hidden="true"></span>
+          <span class="ui-skeleton cache-skeleton-value" aria-hidden="true"></span>
+        </div>
+        <span class="sr-only" data-i18n="cacheLoadingAria">Loading site cache</span>
+      </div>
+
+      <section id="cache-empty" class="ui-card ui-empty" hidden>
+        <p id="cache-empty-title" class="ui-empty-title" data-i18n="cacheEmptyTitle">No cached sites yet</p>
+        <p id="cache-empty-desc" class="ui-empty-desc" data-i18n="cacheEmptyDesc">
+          Translate any page and cached sites will appear here.
+        </p>
+        <a
+          class="ui-btn ui-btn--primary ui-empty-action"
+          href="options.html"
+          data-i18n="actionOpenSettings"
+        >
+          Open settings
+        </a>
+      </section>
+
+      <div id="cache-content" class="cache-content" hidden>
+        <section class="metric-strip" aria-label="Cache overview" data-i18n-aria-label="cacheOverviewAria">
+          <div class="metric-item">
+            <span class="metric-label" data-i18n="cacheMetricSites">Cached sites</span>
+            <strong class="metric-value" id="kpi-cached-sites">0</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label" data-i18n="cacheMetricUsed">Cache used</span>
+            <strong class="metric-value" id="kpi-cache-used">0 B</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label" data-i18n="cacheMetricLimit">Cache limit</span>
+            <strong class="metric-value" id="kpi-cache-limit">50 MB</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label" data-i18n="cacheMetricPages">Cached pages</span>
+            <strong class="metric-value" id="kpi-cached-pages">0</strong>
+          </div>
+        </section>
+
+        <section class="ui-section" aria-labelledby="section-sites">
+          <div class="ui-section-header">
+            <h2 id="section-sites" class="ui-section-title" data-i18n="cacheSectionSites">By site</h2>
+            <span id="sites-count" class="page-caption tabular"></span>
+          </div>
+          <div class="ui-card">
+            <div class="sites-toolbar">
+              <input
+                id="filter-domain"
+                class="ui-input sites-search"
+                type="search"
+                placeholder="Filter by domain…"
+                aria-label="Filter cached sites by domain"
+                data-i18n-placeholder="cacheSearchPlaceholder"
+                data-i18n-aria-label="cacheSearchAria"
+              />
+              <select
+                id="filter-style"
+                class="ui-select sites-select"
+                aria-label="Filter by translation style"
+                data-i18n-aria-label="cacheFilterStyleAria"
+                hidden
+              >
+                <option value="" data-i18n="cacheFilterAllStyles">All styles</option>
+              </select>
+              <select
+                id="sort-sites"
+                class="ui-select sites-select"
+                aria-label="Sort cached sites"
+                data-i18n-aria-label="cacheSortAria"
+              >
+                <option value="size" data-i18n="cacheSortSize">Largest</option>
+                <option value="recent" data-i18n="cacheSortRecent">Most recent</option>
+                <option value="domain" data-i18n="cacheSortDomain">Domain (A–Z)</option>
+              </select>
+              <button
+                id="btn-reset-filters"
+                class="ui-btn ui-btn--ghost"
+                type="button"
+                hidden
+                data-i18n="actionReset"
+              >
+                Reset
+              </button>
+            </div>
+
+            <div id="sites-filtered-empty" class="ui-empty sites-filtered-empty" hidden>
+              <p id="sites-filtered-empty-title" class="ui-empty-title" data-i18n="cacheFilteredEmpty">
+                No matching sites
+              </p>
+              <button
+                id="btn-empty-reset"
+                class="ui-btn ui-btn--secondary ui-empty-action"
+                type="button"
+                data-i18n="cacheClearFilters"
+              >
+                Clear filters
+              </button>
+            </div>
+
+            <div id="sites-table-wrap" class="ui-table-wrap sites-table-wrap">
+              <table
+                class="ui-table sites-table"
+                aria-label="Cached sites"
+                data-i18n-aria-label="cacheSitesTableAria"
+              >
+                <thead>
+                  <tr>
+                    <th data-i18n="cacheColSite">Site</th>
+                    <th data-i18n="cacheColStyles">Styles</th>
+                    <th class="num" data-i18n="cacheColPages">Pages</th>
+                    <th class="num" data-i18n="cacheColSize">Size</th>
+                    <th class="num" data-i18n="cacheColLastUsed">Last used</th>
+                    <th class="num"><span class="sr-only" data-i18n="cacheColActions">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody id="sites-tbody"></tbody>
+              </table>
+            </div>
+
+            <div id="sites-pagination" class="sites-pagination" hidden>
+              <span id="sites-pagination-info" class="page-caption tabular"></span>
+              <button
+                id="btn-show-more"
+                class="ui-btn ui-btn--secondary"
+                type="button"
+                data-i18n="cacheShowMore"
+              >
+                Show more
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <dialog
+      id="confirm-dialog"
+      class="ui-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-desc"
+    >
+      <h2 id="confirm-dialog-title" class="ui-dialog-title" data-dialog-title></h2>
+      <p id="confirm-dialog-desc" class="ui-dialog-desc" data-dialog-desc></p>
+      <div class="ui-dialog-actions">
+        <button type="button" class="ui-btn ui-btn--secondary" data-dialog-cancel data-i18n="actionCancel">
+          Cancel
+        </button>
+        <button type="button" class="ui-btn ui-btn--danger" data-dialog-confirm data-i18n="actionConfirm">
+          Confirm
+        </button>
+      </div>
+    </dialog>
+
+    <script type="module" src="cache.js"></script>
+  </body>
+</html>

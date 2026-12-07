@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildContentIndexKey,
   compressJsonPayload,
   computeContentFingerprint128,
   decodeIdentityEntries,
@@ -13,7 +14,17 @@ import {
   PersistentTranslationCache,
   SLIDING_REFRESH_MIN_INTERVAL_MS
 } from "../src/shared/persistentCache.js";
+import {
+  extractStyleFromCacheKey,
+  getFallbackTranslationStyles,
+  getStyleCacheSuffix
+} from "../src/shared/translationStyle.js";
 import type { SerializedIdentityCacheEntry, TranslationBrief } from "../src/shared/types.js";
+import {
+  extractDomainFromCacheKey,
+  extractDomainFromUrl,
+  LOCAL_FILE_CACHE_DOMAIN
+} from "../src/shared/urlRoute.js";
 
 function makeEntry(
   idx: number,
@@ -278,6 +289,110 @@ describe("persistentCache L1/L2/L3 indexing & polysemy guards", () => {
     expect(statsAfter.hitCount).toBe(2);
     expect(statsAfter.savedChars).toBeGreaterThan(100);
   });
+
+  test("isolates L3 content index entries by translationStyle while keeping balanced backward-compatible", async () => {
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({ driver, now: () => 1_700_000_000_000 });
+    const sentence =
+      "Forum members debated whether deploying to production on Friday afternoon is brave or reckless.";
+
+    expect(getStyleCacheSuffix(undefined)).toBe("");
+    expect(getStyleCacheSuffix("balanced")).toBe("");
+    expect(getStyleCacheSuffix("humorous")).toBe("::style=humorous");
+
+    const defaultKey = buildContentIndexKey({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      source: sentence,
+      role: "paragraph",
+      hasSlots: false,
+      slotCount: 1
+    });
+    const balancedKey = buildContentIndexKey({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "balanced",
+      source: sentence,
+      role: "paragraph",
+      hasSlots: false,
+      slotCount: 1
+    });
+    const humorousKey = buildContentIndexKey({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      source: sentence,
+      role: "paragraph",
+      hasSlots: false,
+      slotCount: 1
+    });
+    expect(balancedKey).toBe(defaultKey);
+    expect(humorousKey).not.toBe(defaultKey);
+
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "balanced",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(1, {
+          source: sentence,
+          translated: "论坛成员讨论了周五下午部署到生产环境究竟是勇敢还是鲁莽。",
+          role: "paragraph"
+        })
+      ]
+    });
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(2, {
+          source: sentence,
+          translated: "大伙儿吵翻了：周五下午往线上推代码，到底是勇者无畏还是头铁找刺激？",
+          role: "paragraph"
+        })
+      ]
+    });
+
+    const query = [
+      { id: "q1", source: sentence, role: "paragraph" as const, hasSlots: false, slotCount: 1 }
+    ];
+    const balancedHits = await cache.lookupContentEntries({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "balanced",
+      maxSizeMb: 50,
+      items: query
+    });
+    const humorousHits = await cache.lookupContentEntries({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      maxSizeMb: 50,
+      items: query
+    });
+    const professionalHits = await cache.lookupContentEntries({
+      origin: "https://forum.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "professional",
+      maxSizeMb: 50,
+      items: query
+    });
+
+    expect(balancedHits.q1).toBe("论坛成员讨论了周五下午部署到生产环境究竟是勇敢还是鲁莽。");
+    expect(humorousHits.q1).toBe("大伙儿吵翻了：周五下午往线上推代码，到底是勇者无畏还是头铁找刺激？");
+    expect(professionalHits).toEqual({});
+  });
 });
 
 describe("persistentCache capacity-only retention & LRU quota enforcement", () => {
@@ -493,5 +608,300 @@ describe("persistentCache capacity-only retention & LRU quota enforcement", () =
     await cache.mergeRouteEntries("https://shrink.test/new::zh-CN::gpt-5", [makeEntry(999)], 0);
     expect(await cache.getRouteEntries("https://shrink.test/new::zh-CN::gpt-5", 0)).toEqual([]);
     expect((await cache.getStats(0)).totalBytes).toBe(0);
+  });
+});
+
+describe("persistentCache style-change fallback & anti-pollution", () => {
+  test("falls back read-only to the most recently used other-style cache across brief, L1, L2, and L3 without polluting primary style", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true
+    });
+
+    const routeBase = "https://news.example.com/post/42::zh-CN::gpt-5";
+    const originBase = "https://news.example.com::zh-CN::gpt-5";
+    const briefBase = "https://news.example.com/post/42::zh-CN";
+    const paragraph =
+      "Engineering teams shared lessons learned from migrating a multi-region queue to deterministic partitioning.";
+
+    // Seed balanced cache at t=0
+    await cache.putBrief(
+      briefBase,
+      { domain: "Tech", summary: "Balanced brief", tone: "Balanced", styleRules: [], glossary: [] },
+      50
+    );
+    await cache.mergeRouteEntries(
+      routeBase,
+      [makeEntry(1, { source: paragraph, translated: "平衡风格译文：工程团队分享了经验。" })],
+      50
+    );
+    await cache.mergeOriginUiEntries(
+      originBase,
+      [makeEntry(2, { source: "Comments", translated: "评论（平衡）", role: "ui" })],
+      50
+    );
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "balanced",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(1, { source: paragraph, translated: "平衡风格译文：工程团队分享了经验。" })
+      ]
+    });
+
+    // Seed casual cache later at t=+10s (more recent than balanced)
+    now += 10_000;
+    await cache.putBrief(
+      `${briefBase}::style=casual`,
+      { domain: "Tech", summary: "Casual brief", tone: "Casual", styleRules: [], glossary: [] },
+      50
+    );
+    await cache.mergeRouteEntries(
+      `${routeBase}::style=casual`,
+      [makeEntry(1, { source: paragraph, translated: "轻松风格译文：团队聊了聊踩坑经历。" })],
+      50
+    );
+    await cache.mergeOriginUiEntries(
+      `${originBase}::style=casual`,
+      [makeEntry(2, { source: "Comments", translated: "评论（轻松）", role: "ui" })],
+      50
+    );
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "casual",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(1, { source: paragraph, translated: "轻松风格译文：团队聊了聊踩坑经历。" })
+      ]
+    });
+
+    // Switch active style to "humorous" (uncached) with fallback enabled ("reuse")
+    const fallbackStyles = getFallbackTranslationStyles("humorous");
+    expect(fallbackStyles).toEqual(["balanced", "professional", "casual"]);
+
+    const briefRes = await cache.getBriefWithFallback(
+      `${briefBase}::style=humorous`,
+      fallbackStyles.map((s) => `${briefBase}${getStyleCacheSuffix(s)}`),
+      50
+    );
+    expect(briefRes?.isFallback).toBe(true);
+    expect(briefRes?.brief.summary).toBe("Casual brief");
+
+    const routeRes = await cache.getRouteEntriesWithFallback(
+      `${routeBase}::style=humorous`,
+      fallbackStyles.map((s) => `${routeBase}${getStyleCacheSuffix(s)}`),
+      50
+    );
+    expect(routeRes.primary).toEqual([]);
+    expect(routeRes.fallback).toHaveLength(1);
+    expect(routeRes.fallback[0]?.translated).toBe("轻松风格译文：团队聊了聊踩坑经历。");
+
+    const uiRes = await cache.getOriginUiEntriesWithFallback(
+      `${originBase}::style=humorous`,
+      fallbackStyles.map((s) => `${originBase}${getStyleCacheSuffix(s)}`),
+      50
+    );
+    expect(uiRes.primary).toEqual([]);
+    expect(uiRes.fallback[0]?.translated).toBe("评论（轻松）");
+
+    const l3Res = await cache.lookupContentEntriesWithFallback({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      fallbackStyles,
+      maxSizeMb: 50,
+      items: [{ id: "b1", source: paragraph, role: "paragraph", hasSlots: false, slotCount: 1 }]
+    });
+    expect(l3Res.hits.b1).toBe("轻松风格译文：团队聊了聊踩坑经历。");
+    expect(l3Res.fallbackIds).toEqual(["b1"]);
+
+    // Anti-pollution: switching to "update" mode (fallbackStyles = []) still sees NO humorous entries!
+    expect(await cache.getBrief(`${briefBase}::style=humorous`, 50)).toBeNull();
+    expect(await cache.getRouteEntries(`${routeBase}::style=humorous`, 50)).toEqual([]);
+    const updateModeL3 = await cache.lookupContentEntriesWithFallback({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      fallbackStyles: [],
+      maxSizeMb: 50,
+      items: [{ id: "b1", source: paragraph, role: "paragraph", hasSlots: false, slotCount: 1 }]
+    });
+    expect(updateModeL3.hits).toEqual({});
+    expect(updateModeL3.fallbackIds).toEqual([]);
+
+    // Once humorous IS cached, primary hit wins cleanly and is NOT flagged as fallback
+    now += 5_000;
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      maxSizeMb: 50,
+      entries: [
+        makeEntry(1, { source: paragraph, translated: "幽默风格译文：这波迁移差点把队列整活了。" })
+      ]
+    });
+    const primaryWin = await cache.lookupContentEntriesWithFallback({
+      origin: "https://news.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      translationStyle: "humorous",
+      fallbackStyles,
+      maxSizeMb: 50,
+      items: [{ id: "b1", source: paragraph, role: "paragraph", hasSlots: false, slotCount: 1 }]
+    });
+    expect(primaryWin.hits.b1).toBe("幽默风格译文：这波迁移差点把队列整活了。");
+    expect(primaryWin.fallbackIds).toEqual([]);
+  });
+});
+
+describe("persistentCache domain extraction, listing & single-domain clearing", () => {
+  test("extracts normalized domains and styles across all key prefixes, IPv6, custom ports, and file://", () => {
+    expect(extractDomainFromUrl("https://GitHub.com:443/Sneezry/YouCanRead")).toBe("github.com");
+    expect(extractDomainFromUrl("http://localhost:3000/docs")).toBe("localhost:3000");
+    expect(extractDomainFromUrl("http://[::1]:8080/test")).toBe("[::1]:8080");
+    expect(extractDomainFromUrl("file:///C:/Users/demo/page.html")).toBe(LOCAL_FILE_CACHE_DOMAIN);
+    expect(extractDomainFromUrl("chrome://extensions/")).toBeNull();
+
+    expect(extractDomainFromCacheKey("r::v1::https://docs.example.com/guide::zh-CN::gpt-5")).toBe(
+      "docs.example.com"
+    );
+    expect(
+      extractDomainFromCacheKey("u::v1::http://[::1]:8080::zh-CN::gpt-5::style=humorous")
+    ).toBe("[::1]:8080");
+    expect(extractDomainFromCacheKey("b::v1::file:///tmp/demo.html::zh-CN::style=casual")).toBe(
+      LOCAL_FILE_CACHE_DOMAIN
+    );
+    expect(extractDomainFromCacheKey("g::v1::https://news.ycombinator.com::zh-CN")).toBe(
+      "news.ycombinator.com"
+    );
+    expect(
+      extractDomainFromCacheKey(
+        "c::https://docs.example.com:8443::zh-CN::gpt-5::style=professional::0123456789abcdef0123456789abcdef"
+      )
+    ).toBe("docs.example.com:8443");
+
+    expect(extractStyleFromCacheKey("r::v1::https://a.com/p::zh-CN::gpt-5")).toBe("balanced");
+    expect(extractStyleFromCacheKey("r::v1::https://a.com/p::zh-CN::gpt-5::style=humorous")).toBe(
+      "humorous"
+    );
+    expect(extractStyleFromCacheKey("g::v1::https://a.com::zh-CN")).toBeNull();
+  });
+
+  test("lists domains with accurate summaries and clears a single domain across all tiers without affecting other domains", async () => {
+    let now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true
+    });
+
+    // Populate docs.example.com across all 5 tiers and 2 styles
+    const docsEntry = makeEntry(10);
+    await cache.mergeRouteEntries("https://docs.example.com/a::zh-CN::gpt-5", [docsEntry], 50);
+    await cache.mergeRouteEntries(
+      "https://docs.example.com/a::zh-CN::gpt-5::style=humorous",
+      [makeEntry(11)],
+      50
+    );
+    await cache.mergeOriginUiEntries(
+      "https://docs.example.com::zh-CN::gpt-5",
+      [makeEntry(12, { source: "Search", translated: "搜索", role: "ui" })],
+      50
+    );
+    await cache.indexContentFromIdentityEntries({
+      origin: "https://docs.example.com",
+      targetLanguage: "zh-CN",
+      modelId: "gpt-5",
+      maxSizeMb: 50,
+      entries: [docsEntry]
+    });
+    await cache.putBrief(
+      "https://docs.example.com/a::zh-CN",
+      { domain: "Docs", summary: "Docs", tone: "Formal", styleRules: [], glossary: [] },
+      50
+    );
+    await cache.mergeOriginGlossary(
+      "https://docs.example.com::zh-CN",
+      [{ source: "Hydration", target: "水合" }],
+      50
+    );
+
+    // Populate another subdomain AND a different port on the same hostname
+    now += 5_000;
+    await cache.mergeRouteEntries("https://blog.example.com/p1::zh-CN::gpt-5", [makeEntry(20)], 50);
+    await cache.mergeRouteEntries(
+      "https://docs.example.com:8443/p1::zh-CN::gpt-5::style=casual",
+      [makeEntry(30)],
+      50
+    );
+
+    const listed = await cache.listDomains();
+    expect(listed.map((d) => d.domain).sort()).toEqual([
+      "blog.example.com",
+      "docs.example.com",
+      "docs.example.com:8443"
+    ]);
+
+    const docsSummary = await cache.getDomainSummary("https://docs.example.com/any/path");
+    expect(docsSummary).not.toBeNull();
+    expect(docsSummary?.domain).toBe("docs.example.com");
+    expect(docsSummary?.routeBundleCount).toBe(2);
+    expect(docsSummary?.originUiBundleCount).toBe(1);
+    expect(docsSummary?.contentEntryCount).toBe(1);
+    expect(docsSummary?.briefCount).toBe(1);
+    expect(docsSummary?.glossaryCount).toBe(1);
+    expect(docsSummary?.styles).toEqual(["balanced", "humorous"]);
+    expect(docsSummary?.totalBytes).toBeGreaterThan(0);
+
+    // Clear ONLY docs.example.com
+    const clearResult = await cache.clearDomain("docs.example.com", 50);
+    expect(clearResult.deletedCount).toBe(6);
+    expect(await cache.getDomainSummary("docs.example.com")).toBeNull();
+    expect(await cache.getRouteEntries("https://docs.example.com/a::zh-CN::gpt-5", 50)).toEqual([]);
+    expect(
+      await cache.getRouteEntries("https://docs.example.com/a::zh-CN::gpt-5::style=humorous", 50)
+    ).toEqual([]);
+    expect(await cache.getOriginUiEntries("https://docs.example.com::zh-CN::gpt-5", 50)).toEqual(
+      []
+    );
+    expect(await cache.getBrief("https://docs.example.com/a::zh-CN", 50)).toBeNull();
+    expect(await cache.getOriginGlossary("https://docs.example.com::zh-CN", 50)).toEqual([]);
+
+    // Other domains & custom port remain completely intact
+    expect(await cache.getRouteEntries("https://blog.example.com/p1::zh-CN::gpt-5", 50)).toHaveLength(
+      1
+    );
+    expect(
+      await cache.getRouteEntries(
+        "https://docs.example.com:8443/p1::zh-CN::gpt-5::style=casual",
+        50
+      )
+    ).toHaveLength(1);
+    const remainingDomains = await cache.listDomains();
+    expect(remainingDomains.map((d) => d.domain).sort()).toEqual([
+      "blog.example.com",
+      "docs.example.com:8443"
+    ]);
+    expect(clearResult.stats.totalBytes).toBe(
+      remainingDomains.reduce((acc, d) => acc + d.totalBytes, 0)
+    );
+
+    // Clear remaining domains -> totalBytes returns cleanly to 0
+    await cache.clearDomain("blog.example.com", 50);
+    const finalRes = await cache.clearDomain("docs.example.com:8443", 50);
+    expect(finalRes.stats.totalBytes).toBe(0);
+    expect(finalRes.stats.bundleCount).toBe(0);
+    expect(finalRes.stats.contentEntryCount).toBe(0);
   });
 });

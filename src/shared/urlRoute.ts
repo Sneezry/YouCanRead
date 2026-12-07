@@ -44,6 +44,8 @@ const CONTENT_QUERY_KEYS = new Set([
   "title"
 ]);
 
+export const LOCAL_FILE_CACHE_DOMAIN = "file://";
+
 export function extractOriginSafe(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -54,6 +56,60 @@ export function extractOriginSafe(rawUrl: string): string {
   } catch {
     return "unknown";
   }
+}
+
+/**
+ * Extracts a normalized site/domain identifier (e.g. `github.com`, `localhost:3000`,
+ * `[::1]:8080`, or `file://`) from a full URL or origin string.
+ */
+export function extractDomainFromUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === LOCAL_FILE_CACHE_DOMAIN) {
+    return LOCAL_FILE_CACHE_DOMAIN;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "file:") {
+      return LOCAL_FILE_CACHE_DOMAIN;
+    }
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.host ? parsed.host.toLowerCase() : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeCacheDomain(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return "";
+  if (/^(?:https?|file):\/\//i.test(trimmed)) {
+    return extractDomainFromUrl(trimmed) ?? "";
+  }
+  return trimmed.replace(/\/+$/, "").toLowerCase();
+}
+
+const INDEXED_DB_PREFIX_RE = /^(?:[rubg]::v\d+::|c::)/;
+
+/**
+ * Extracts the normalized cache domain from either an IndexedDB cache key
+ * (`r::v1::...`, `u::v1::...`, `b::v1::...`, `g::v1::...`, `c::...`) or a
+ * session-storage scope key (`<routeOrOrigin>::<lang>...`).
+ */
+export function extractDomainFromCacheKey(key: string): string | null {
+  if (!key) return null;
+  const rest = key.replace(INDEXED_DB_PREFIX_RE, "");
+  let sep = -1;
+  if (/^https?:\/\/\[/i.test(rest)) {
+    const bracketEnd = rest.indexOf("]");
+    sep = bracketEnd >= 0 ? rest.indexOf("::", bracketEnd + 1) : rest.indexOf("::");
+  } else {
+    sep = rest.indexOf("::");
+  }
+  const urlPart = sep >= 0 ? rest.slice(0, sep) : rest;
+  return extractDomainFromUrl(urlPart);
 }
 
 export function extractRouteSignature(rawUrl: string): RouteSignature {

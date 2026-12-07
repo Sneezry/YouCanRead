@@ -215,6 +215,7 @@ export interface IdentityLookupResult {
   translated: string;
   tier: IdentityMatchTier;
   fromOriginUi: boolean;
+  fromFallback?: boolean;
 }
 
 export interface IdentityCacheStats {
@@ -1145,6 +1146,8 @@ class ScopedIdentityBucket {
 export class TranslationIdentityCache {
   private readonly routeBuckets = new Map<string, ScopedIdentityBucket>();
   private readonly originUiBuckets = new Map<string, ScopedIdentityBucket>();
+  private readonly fallbackRouteBuckets = new Map<string, ScopedIdentityBucket>();
+  private readonly fallbackOriginUiBuckets = new Map<string, ScopedIdentityBucket>();
   private readonly pendingRouteWrites = new Map<string, Map<string, SerializedIdentityCacheEntry>>();
   private readonly pendingOriginUiWrites = new Map<string, Map<string, SerializedIdentityCacheEntry>>();
 
@@ -1165,6 +1168,8 @@ export class TranslationIdentityCache {
     let total = 0;
     for (const bucket of this.routeBuckets.values()) total += bucket.size;
     for (const bucket of this.originUiBuckets.values()) total += bucket.size;
+    for (const bucket of this.fallbackRouteBuckets.values()) total += bucket.size;
+    for (const bucket of this.fallbackOriginUiBuckets.values()) total += bucket.size;
     return total;
   }
 
@@ -1197,11 +1202,38 @@ export class TranslationIdentityCache {
     return bucket;
   }
 
+  private getOrCreateFallbackRouteBucket(key: string): ScopedIdentityBucket {
+    let bucket = this.fallbackRouteBuckets.get(key);
+    if (bucket) {
+      this.fallbackRouteBuckets.delete(key);
+      this.fallbackRouteBuckets.set(key, bucket);
+      return bucket;
+    }
+    bucket = new ScopedIdentityBucket(this.maxEntriesPerRoute);
+    this.fallbackRouteBuckets.set(key, bucket);
+    while (this.fallbackRouteBuckets.size > this.maxRouteBuckets) {
+      const oldest = this.fallbackRouteBuckets.keys().next().value;
+      if (oldest) this.fallbackRouteBuckets.delete(oldest);
+    }
+    return bucket;
+  }
+
+  private getOrCreateFallbackOriginUiBucket(key: string): ScopedIdentityBucket {
+    let bucket = this.fallbackOriginUiBuckets.get(key);
+    if (!bucket) {
+      bucket = new ScopedIdentityBucket(this.maxEntriesPerOriginUi);
+      this.fallbackOriginUiBuckets.set(key, bucket);
+    }
+    return bucket;
+  }
+
   hydrate(
     scope: IdentityCacheScope,
     data: {
       routeEntries?: SerializedIdentityCacheEntry[];
       originUiEntries?: SerializedIdentityCacheEntry[];
+      fallbackRouteEntries?: SerializedIdentityCacheEntry[];
+      fallbackOriginUiEntries?: SerializedIdentityCacheEntry[];
     }
   ): void {
     if (data.routeEntries && data.routeEntries.length > 0) {
@@ -1219,6 +1251,35 @@ export class TranslationIdentityCache {
         bucket.set(this.toInternalEntry(raw), true);
       }
     }
+
+    // Replace fallback buckets on every hydration so toggling styleCacheBehavior from
+    // "reuse" -> "update" immediately clears stale cross-style fallback entries.
+    if (data.fallbackRouteEntries && data.fallbackRouteEntries.length > 0) {
+      const fresh = new ScopedIdentityBucket(this.maxEntriesPerRoute);
+      for (const raw of data.fallbackRouteEntries) {
+        if (!raw?.exactId || !raw.source || !raw.translated) continue;
+        fresh.set(this.toInternalEntry(raw));
+      }
+      this.fallbackRouteBuckets.delete(scope.routeScopeKey);
+      this.fallbackRouteBuckets.set(scope.routeScopeKey, fresh);
+      while (this.fallbackRouteBuckets.size > this.maxRouteBuckets) {
+        const oldest = this.fallbackRouteBuckets.keys().next().value;
+        if (oldest) this.fallbackRouteBuckets.delete(oldest);
+      }
+    } else {
+      this.fallbackRouteBuckets.delete(scope.routeScopeKey);
+    }
+
+    if (data.fallbackOriginUiEntries && data.fallbackOriginUiEntries.length > 0) {
+      const fresh = new ScopedIdentityBucket(this.maxEntriesPerOriginUi);
+      for (const raw of data.fallbackOriginUiEntries) {
+        if (!raw?.exactId || !raw.source || !raw.translated) continue;
+        fresh.set(this.toInternalEntry(raw));
+      }
+      this.fallbackOriginUiBuckets.set(scope.originUiScopeKey, fresh);
+    } else {
+      this.fallbackOriginUiBuckets.delete(scope.originUiScopeKey);
+    }
   }
 
   private toInternalEntry(raw: SerializedIdentityCacheEntry): InternalCacheEntry {
@@ -1235,6 +1296,38 @@ export class TranslationIdentityCache {
       siblingTokens: Array.isArray(raw.siblingTokens) ? raw.siblingTokens : [],
       updatedAt: raw.updatedAt || Date.now()
     };
+  }
+
+  /**
+   * Caches a cross-style fallback hit in memory only, without enqueuing any
+   * persistent write so the current style's cache remains unpolluted.
+   */
+  setFallback(scope: IdentityCacheScope, identity: BlockIdentity, translated: string): void {
+    if (!translated || !translated.trim()) return;
+    if (identity.normalizedSource.length > MAX_IN_MEMORY_SOURCE_CHARS) return;
+
+    const internal: InternalCacheEntry = {
+      exactId: identity.exactId,
+      structuralId: identity.structuralId,
+      contentId: identity.contentId,
+      source: identity.normalizedSource,
+      translated,
+      role: identity.role,
+      hasSlots: identity.hasSlots,
+      slotCount: identity.slotCount,
+      ariaRole: identity.ariaRole,
+      siblingTokens: identity.siblingTokens,
+      updatedAt: Date.now()
+    };
+
+    this.getOrCreateFallbackRouteBucket(scope.routeScopeKey).set(internal);
+    if (
+      identity.isReusableUi &&
+      identity.normalizedSource.length <= MAX_PERSIST_UI_SOURCE_CHARS &&
+      translated.length <= MAX_PERSIST_UI_TRANSLATED_CHARS
+    ) {
+      this.getOrCreateFallbackOriginUiBucket(scope.originUiScopeKey).set(internal);
+    }
   }
 
   set(scope: IdentityCacheScope, identity: BlockIdentity, translated: string): void {
@@ -1306,25 +1399,25 @@ export class TranslationIdentityCache {
     return out;
   }
 
-  lookup(scope: IdentityCacheScope, identity: BlockIdentity): IdentityLookupResult | null {
-    const routeBucket = this.routeBuckets.get(scope.routeScopeKey);
-    const originUiBucket = identity.isReusableUi
-      ? this.originUiBuckets.get(scope.originUiScopeKey)
-      : undefined;
-
+  private lookupInBucketPair(
+    routeBucket: ScopedIdentityBucket | undefined,
+    originUiBucket: ScopedIdentityBucket | undefined,
+    identity: BlockIdentity,
+    fromFallback: boolean
+  ): IdentityLookupResult | null {
     // Tier 1: Exact identity (content + structure + sibling context)
     if (routeBucket) {
       const hit = routeBucket.lookupExact(identity);
       if (hit) {
         this.stats.exactHits++;
-        return { translated: hit.translated, tier: "exact", fromOriginUi: false };
+        return { translated: hit.translated, tier: "exact", fromOriginUi: false, fromFallback };
       }
     }
     if (originUiBucket) {
       const hit = originUiBucket.lookupExact(identity);
       if (hit) {
         this.stats.exactHits++;
-        return { translated: hit.translated, tier: "exact", fromOriginUi: true };
+        return { translated: hit.translated, tier: "exact", fromOriginUi: true, fromFallback };
       }
     }
 
@@ -1333,14 +1426,14 @@ export class TranslationIdentityCache {
       const hit = routeBucket.lookupStructural(identity);
       if (hit) {
         this.stats.structuralHits++;
-        return { translated: hit.translated, tier: "structural", fromOriginUi: false };
+        return { translated: hit.translated, tier: "structural", fromOriginUi: false, fromFallback };
       }
     }
     if (originUiBucket) {
       const hit = originUiBucket.lookupStructural(identity);
       if (hit) {
         this.stats.structuralHits++;
-        return { translated: hit.translated, tier: "structural", fromOriginUi: true };
+        return { translated: hit.translated, tier: "structural", fromOriginUi: true, fromFallback };
       }
     }
 
@@ -1349,16 +1442,36 @@ export class TranslationIdentityCache {
       const hit = routeBucket.lookupContent(identity);
       if (hit) {
         this.stats.contentHits++;
-        return { translated: hit.translated, tier: "content", fromOriginUi: false };
+        return { translated: hit.translated, tier: "content", fromOriginUi: false, fromFallback };
       }
     }
     if (originUiBucket) {
       const hit = originUiBucket.lookupContent(identity);
       if (hit) {
         this.stats.contentHits++;
-        return { translated: hit.translated, tier: "content", fromOriginUi: true };
+        return { translated: hit.translated, tier: "content", fromOriginUi: true, fromFallback };
       }
     }
+
+    return null;
+  }
+
+  lookup(scope: IdentityCacheScope, identity: BlockIdentity): IdentityLookupResult | null {
+    const primaryHit = this.lookupInBucketPair(
+      this.routeBuckets.get(scope.routeScopeKey),
+      identity.isReusableUi ? this.originUiBuckets.get(scope.originUiScopeKey) : undefined,
+      identity,
+      false
+    );
+    if (primaryHit) return primaryHit;
+
+    const fallbackHit = this.lookupInBucketPair(
+      this.fallbackRouteBuckets.get(scope.routeScopeKey),
+      identity.isReusableUi ? this.fallbackOriginUiBuckets.get(scope.originUiScopeKey) : undefined,
+      identity,
+      true
+    );
+    if (fallbackHit) return fallbackHit;
 
     this.stats.misses++;
     return null;
@@ -1382,6 +1495,8 @@ export class TranslationIdentityCache {
   clear(): void {
     this.routeBuckets.clear();
     this.originUiBuckets.clear();
+    this.fallbackRouteBuckets.clear();
+    this.fallbackOriginUiBuckets.clear();
     this.pendingRouteWrites.clear();
     this.pendingOriginUiWrites.clear();
   }

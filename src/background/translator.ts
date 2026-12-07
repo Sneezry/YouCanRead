@@ -1,11 +1,16 @@
 import { t } from "../shared/i18n.js";
 import { getTargetLanguage } from "../shared/languages.js";
+import {
+  buildTranslatorStyleDirective,
+  resolveTranslationTemperature
+} from "../shared/translationStyle.js";
 import type {
   BatchTranslatePayload,
   GitHubAuthState,
   LlmTokenUsage,
   ModelOption,
-  TranslationBrief
+  TranslationBrief,
+  TranslationStyle
 } from "../shared/types.js";
 import { extractJsonObject } from "./contextAnalyzer.js";
 import { chatComplete } from "./llmClient.js";
@@ -44,13 +49,15 @@ export function estimateRoughTokens(text: string): number {
 
 export function buildTranslationSystemPrompt(
   targetLanguageCode: string,
-  brief: TranslationBrief
+  brief: TranslationBrief,
+  translationStyle?: TranslationStyle
 ): string {
   const target = getTargetLanguage(targetLanguageCode);
   const rulesText =
     brief.styleRules.length > 0
       ? brief.styleRules.map((r) => `- ${r}`).join("\n")
       : "- Keep translations fluent, accurate, and natural.";
+  const styleDirective = buildTranslatorStyleDirective(translationStyle);
 
   return [
     `You are an expert webpage translator translating into ${target.englishName} (${target.nativeName}).`,
@@ -60,6 +67,7 @@ export function buildTranslationSystemPrompt(
     `Summary: ${brief.summary}`,
     `Tone: ${brief.tone}`,
     `Style rules:\n${rulesText}`,
+    ...(styleDirective ? [styleDirective] : []),
     `Verified glossary (strictly follow these translations whenever these terms appear):\n${formatGlossary(brief)}`,
     "",
     "=== Critical Formatting & Layout Rules ===",
@@ -104,7 +112,11 @@ export async function translateBatch(
     userPayload.precedingContext = payload.precedingContext.trim().slice(-400);
   }
 
-  const systemPrompt = buildTranslationSystemPrompt(payload.targetLanguage, payload.brief);
+  const systemPrompt = buildTranslationSystemPrompt(
+    payload.targetLanguage,
+    payload.brief,
+    payload.translationStyle
+  );
   const shouldCacheSystemPrompt =
     Boolean(payload.multiBatch) && estimateRoughTokens(systemPrompt) >= 950;
   const cacheHint =
@@ -119,7 +131,7 @@ export async function translateBatch(
     auth: opts.auth,
     model: opts.model,
     jsonMode: true,
-    temperature: 0.15,
+    temperature: resolveTranslationTemperature(payload.translationStyle, payload.brief.tone),
     maxTokens: 8192,
     initiator: "agent",
     cacheHint,

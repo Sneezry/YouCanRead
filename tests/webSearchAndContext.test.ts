@@ -1,8 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { analyzePageContext, extractSearchHighlightTerms } from "../src/background/contextAnalyzer.js";
-import { translateBatch } from "../src/background/translator.js";
+import {
+  buildTranslationSystemPrompt,
+  translateBatch
+} from "../src/background/translator.js";
 import { lookupOfficialTerm, parseDuckDuckGoHtml } from "../src/background/webSearch.js";
-import type { GitHubAuthState, ModelOption, PageDigest } from "../src/shared/types.js";
+import {
+  isStrictFormalBriefTone,
+  resolveTranslationTemperature
+} from "../src/shared/translationStyle.js";
+import type {
+  GitHubAuthState,
+  ModelOption,
+  PageDigest,
+  TranslationBrief
+} from "../src/shared/types.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -288,5 +300,152 @@ describe("webSearch, contextAnalyzer & translator", () => {
     ]);
     // "Rot" must not falsely match inside "Protocol"
     expect(terms).not.toContain("Rot");
+  });
+
+  it("injects genre-adaptive style guidance in Stage 1 (both tool-calling and fallback) and calibrates Stage 3 prompt & temperature", async () => {
+    const capturedBodies: Array<Record<string, any>> = [];
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/copilot_internal/v2/token")) {
+        return jsonResponse({
+          token: "tid=jwt",
+          expires_at: Math.floor(Date.now() / 1000) + 1800,
+          endpoints: { api: "https://api.githubcopilot.com" }
+        });
+      }
+      if (url === "https://api.githubcopilot.com/chat/completions") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, any>;
+        capturedBodies.push(parsed);
+        const sysPrompt = String(parsed.messages?.[0]?.content ?? "");
+        if (sysPrompt.includes("expert webpage translator")) {
+          return jsonResponse({
+            choices: [{ message: { content: JSON.stringify({ translations: { "b-0": "译文" } }) } }]
+          });
+        }
+        return jsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  domain: "Official API Docs",
+                  summary: "Reference documentation",
+                  tone: "Rigorous, formal technical documentation; no jokes",
+                  styleRules: ["Keep API names exact and avoid playful phrasing."],
+                  glossary: [],
+                  searchQueries: []
+                })
+              }
+            }
+          ]
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    const auth: GitHubAuthState = {
+      accessToken: "gho_token",
+      provider: "copilot",
+      apiBaseUrl: "https://api.githubcopilot.com",
+      user: { login: "tester", name: "Tester", avatarUrl: "" }
+    };
+    const toolModel: ModelOption = {
+      id: "gpt-4.1",
+      name: "GPT-4.1",
+      provider: "copilot",
+      endpoint: "chat-completions",
+      supportsTools: true
+    };
+    const fallbackModel: ModelOption = {
+      ...toolModel,
+      id: "no-tools-model",
+      supportsTools: false
+    };
+    const digest: PageDigest = {
+      url: "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API",
+      lang: "en",
+      title: "Fetch API - MDN",
+      siteName: "MDN Web Docs",
+      description: "Fetch API reference",
+      headings: ["Fetch API"],
+      sampleText: "The Fetch API provides an interface for fetching resources.",
+      candidateTerms: ["Fetch API"]
+    };
+
+    const brief = await analyzePageContext({
+      auth,
+      model: toolModel,
+      targetLanguage: "zh-CN",
+      translationStyle: "humorous",
+      digest
+    });
+    const toolSystemPrompt = String(capturedBodies[0]?.messages?.[0]?.content ?? "");
+    expect(toolSystemPrompt).toContain("Witty & Humorous (strictly calibrated to page genre");
+    expect(toolSystemPrompt).toContain("Strict/formal genres");
+    expect(toolSystemPrompt).toContain("Semi-formal genres");
+    expect(toolSystemPrompt).toContain("Casual/community genres");
+
+    // Non-tool fallback model also receives the same genre-adaptive style guidance
+    await analyzePageContext({
+      auth,
+      model: fallbackModel,
+      targetLanguage: "zh-CN",
+      translationStyle: "humorous",
+      digest
+    });
+    const fallbackSystemPrompt = String(capturedBodies[1]?.messages?.[0]?.content ?? "");
+    expect(fallbackSystemPrompt).toContain("Witty & Humorous (strictly calibrated to page genre");
+
+    // Balanced style preserves byte-identical Stage 3 prompt; non-default adds directive + UI guardrail
+    const promptDefault = buildTranslationSystemPrompt("zh-CN", brief);
+    const promptBalanced = buildTranslationSystemPrompt("zh-CN", brief, "balanced");
+    const promptHumorous = buildTranslationSystemPrompt("zh-CN", brief, "humorous");
+    expect(promptBalanced).toBe(promptDefault);
+    expect(promptHumorous).toContain("Witty & Humorous (context-adaptive)");
+    expect(promptHumorous).toContain("never add jokes to role='ui' or role='table-cell'");
+
+    // Strict formal doc keeps conservative 0.15 temperature even when user chose humorous
+    await translateBatch({
+      auth,
+      model: toolModel,
+      payload: {
+        sessionId: "s-doc",
+        targetLanguage: "zh-CN",
+        translationStyle: "humorous",
+        brief,
+        items: [{ id: "b-0", text: "Fetch resources.", role: "paragraph", hasSlots: false, slotCount: 1 }]
+      }
+    });
+    expect(capturedBodies[2]?.temperature).toBe(0.15);
+
+    // Semi-formal tech blog with light wit unlocks 0.28 temperature
+    const wittyBlogBrief: TranslationBrief = {
+      ...brief,
+      domain: "Engineering Blog",
+      tone: "Rigorous technical prose with light wit"
+    };
+    await translateBatch({
+      auth,
+      model: toolModel,
+      payload: {
+        sessionId: "s-blog",
+        targetLanguage: "zh-CN",
+        translationStyle: "humorous",
+        brief: wittyBlogBrief,
+        items: [{ id: "b-0", text: "Deploying on Friday.", role: "paragraph", hasSlots: false, slotCount: 1 }]
+      }
+    });
+    expect(capturedBodies[3]?.temperature).toBe(0.28);
+
+    // Direct temperature & tone classification checks
+    expect(isStrictFormalBriefTone("严谨正式的技术文档风格，不玩梗、不加幽默")).toBe(true);
+    expect(isStrictFormalBriefTone("Formal API reference, no jokes or humor")).toBe(true);
+    expect(isStrictFormalBriefTone("技术严谨但带点轻松幽默的博客风格")).toBe(false);
+    expect(resolveTranslationTemperature("balanced", wittyBlogBrief.tone)).toBe(0.15);
+    expect(resolveTranslationTemperature("professional", wittyBlogBrief.tone)).toBe(0.12);
+    expect(resolveTranslationTemperature("casual", brief.tone)).toBe(0.15);
+    expect(resolveTranslationTemperature("casual", "Conversational forum discussion")).toBe(0.22);
+    expect(resolveTranslationTemperature("humorous", brief.tone)).toBe(0.15);
+    expect(resolveTranslationTemperature("humorous", "Playful Reddit thread")).toBe(0.28);
   });
 });

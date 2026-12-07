@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "Settings"
   },
+  "navCache": {
+    "message": "Site cache"
+  },
   "navUsage": {
     "message": "Usage"
   },
@@ -185,6 +188,48 @@
   "optionsContextMenuPrefix": {
     "message": "Context menu: "
   },
+  "optionsStyleLabel": {
+    "message": "Translation style"
+  },
+  "optionsStyleBalanced": {
+    "message": "Auto"
+  },
+  "optionsStyleBalancedHint": {
+    "message": "Matches each page's natural tone"
+  },
+  "optionsStyleProfessional": {
+    "message": "Professional"
+  },
+  "optionsStyleProfessionalHint": {
+    "message": "Formal, precise wording on all pages"
+  },
+  "optionsStyleCasual": {
+    "message": "Casual"
+  },
+  "optionsStyleCasualHint": {
+    "message": "Everyday phrasing, while keeping docs accurate"
+  },
+  "optionsStyleHumorous": {
+    "message": "Humorous"
+  },
+  "optionsStyleHumorousHint": {
+    "message": "Rigorous on docs, light on blogs, playful on forums"
+  },
+  "optionsStyleCacheLabel": {
+    "message": "Cache on style change"
+  },
+  "optionsStyleCacheReuse": {
+    "message": "Reuse other styles"
+  },
+  "optionsStyleCacheReuseHint": {
+    "message": "Uses another style's cache when uncached"
+  },
+  "optionsStyleCacheUpdate": {
+    "message": "Retranslate"
+  },
+  "optionsStyleCacheUpdateHint": {
+    "message": "Each style is cached separately"
+  },
   "optionsCacheLabel": {
     "message": "Translation cache"
   },
@@ -227,6 +272,236 @@
   },
   "optionsCacheCleared": {
     "message": "Cache cleared"
+  },
+  "optionsCacheSitesLabel": {
+    "message": "Site cache"
+  },
+  "optionsCacheSitesEmpty": {
+    "message": "No cached sites yet"
+  },
+  "optionsCacheSitesCountOne": {
+    "message": "1 site cached"
+  },
+  "optionsCacheSitesCountMany": {
+    "message": "$COUNT$ sites cached",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "optionsCacheSitesManage": {
+    "message": "Manage sites"
+  },
+  "cachePageTitle": {
+    "message": "Site cache · YouCanRead"
+  },
+  "cacheHeading": {
+    "message": "Site cache"
+  },
+  "cacheActionClearAll": {
+    "message": "Clear all"
+  },
+  "cacheLoadingAria": {
+    "message": "Loading site cache"
+  },
+  "cacheOverviewAria": {
+    "message": "Cache overview"
+  },
+  "cacheEmptyTitle": {
+    "message": "No cached sites yet"
+  },
+  "cacheEmptyDesc": {
+    "message": "Translate any page and cached sites will appear here."
+  },
+  "cacheDisabledTitle": {
+    "message": "Translation cache is off"
+  },
+  "cacheDisabledDesc": {
+    "message": "Enable translation cache in Settings to store translated pages locally."
+  },
+  "cacheMetricSites": {
+    "message": "Cached sites"
+  },
+  "cacheMetricUsed": {
+    "message": "Cache used"
+  },
+  "cacheMetricLimit": {
+    "message": "Cache limit"
+  },
+  "cacheMetricPages": {
+    "message": "Cached pages"
+  },
+  "cacheMetricUsedRawTitle": {
+    "message": "$COMPRESSED$ stored ($RAW$ uncompressed)",
+    "placeholders": {
+      "compressed": {
+        "content": "$1",
+        "example": "1.2 MB"
+      },
+      "raw": {
+        "content": "$2",
+        "example": "4.8 MB"
+      }
+    }
+  },
+  "cacheMetricHitsOne": {
+    "message": "1 cache hit"
+  },
+  "cacheMetricHitsMany": {
+    "message": "$COUNT$ cache hits",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "24"
+      }
+    }
+  },
+  "cacheSectionSites": {
+    "message": "By site"
+  },
+  "cacheSitesTableAria": {
+    "message": "Cached sites"
+  },
+  "cacheSearchPlaceholder": {
+    "message": "Filter by domain…"
+  },
+  "cacheSearchAria": {
+    "message": "Filter cached sites by domain"
+  },
+  "cacheFilterStyleAria": {
+    "message": "Filter by translation style"
+  },
+  "cacheFilterAllStyles": {
+    "message": "All styles"
+  },
+  "cacheSortAria": {
+    "message": "Sort cached sites"
+  },
+  "cacheSortSize": {
+    "message": "Largest"
+  },
+  "cacheSortRecent": {
+    "message": "Most recent"
+  },
+  "cacheSortDomain": {
+    "message": "Domain (A–Z)"
+  },
+  "cacheFilteredEmpty": {
+    "message": "No matching sites"
+  },
+  "cacheFilteredEmptyForQuery": {
+    "message": "No sites matching \"$QUERY$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1",
+        "example": "github"
+      }
+    }
+  },
+  "cacheClearFilters": {
+    "message": "Clear filters"
+  },
+  "cacheColSite": {
+    "message": "Site"
+  },
+  "cacheColStyles": {
+    "message": "Styles"
+  },
+  "cacheColPages": {
+    "message": "Pages"
+  },
+  "cacheColSize": {
+    "message": "Size"
+  },
+  "cacheColLastUsed": {
+    "message": "Last used"
+  },
+  "cacheColActions": {
+    "message": "Actions"
+  },
+  "cacheSiteCountOne": {
+    "message": "1 site"
+  },
+  "cacheSiteCountMany": {
+    "message": "$COUNT$ sites",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "cacheShowingRange": {
+    "message": "Showing $SHOWN$ of $TOTAL$ sites",
+    "placeholders": {
+      "shown": {
+        "content": "$1",
+        "example": "100"
+      },
+      "total": {
+        "content": "$2",
+        "example": "240"
+      }
+    }
+  },
+  "cacheShowMore": {
+    "message": "Show more"
+  },
+  "cacheDomainLocalFiles": {
+    "message": "Local files"
+  },
+  "cacheDomainEntriesOne": {
+    "message": "1 cached entry"
+  },
+  "cacheDomainEntriesMany": {
+    "message": "$COUNT$ cached entries",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "cacheDomainClearAria": {
+    "message": "Clear cache for $DOMAIN$",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainTitle": {
+    "message": "Clear cache for $DOMAIN$?",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainDesc": {
+    "message": "Removes all cached translations, page briefs, and glossaries for $DOMAIN$.",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
+  },
+  "cacheClearDomainConfirm": {
+    "message": "Clear site cache"
+  },
+  "cacheDomainCleared": {
+    "message": "Cleared cache for $DOMAIN$",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "github.com"
+      }
+    }
   },
   "optionsUsageLabel": {
     "message": "Token usage"
@@ -315,6 +590,21 @@
   },
   "popupErrorTitle": {
     "message": "Translation failed"
+  },
+  "popupSiteCacheSize": {
+    "message": "Site cache: $SIZE$",
+    "placeholders": {
+      "size": {
+        "content": "$1",
+        "example": "128 KB"
+      }
+    }
+  },
+  "popupSiteCacheClear": {
+    "message": "Clear"
+  },
+  "popupSiteCacheCleared": {
+    "message": "Site cache cleared"
   },
   "usagePageTitle": {
     "message": "Usage · YouCanRead"

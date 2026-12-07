@@ -660,7 +660,26 @@ describe("Popup view model", () => {
     });
     expect(done.phase).toBe("done");
     expect(done.message).toBe("");
+    expect(done.primaryButton).toBeNull();
     expect(done.secondaryButton?.id).toBe("restore");
+
+    const doneAfterClear = resolvePopupViewModel({
+      tabUrl: "https://example.com/post",
+      settings: SIGNED_IN_SETTINGS,
+      tabProgress: {
+        tabId: 1,
+        sessionId: "s1",
+        status: "done",
+        message: "Translated to Simplified Chinese",
+        progress: 100,
+        targetLanguageLabel: "Simplified Chinese",
+        updatedAt: Date.now()
+      },
+      siteCacheCleared: true
+    });
+    expect(doneAfterClear.phase).toBe("done");
+    expect(doneAfterClear.primaryButton?.id).toBe("retranslate");
+    expect(doneAfterClear.secondaryButton?.id).toBe("restore");
 
     const warning = resolvePopupViewModel({
       tabUrl: "https://example.com/post",

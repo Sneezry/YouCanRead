@@ -28,12 +28,14 @@ flowchart LR
   subgraph UI["Extension Pages (ESM)"]
     POP["popup.html"]
     OPT["options.html"]
+    CAC["cache.html"]
     USG["usage.html"]
   end
 
   CTL <-->|"runtimeMessaging (retry + keepalive)"| MSG
   POP <--> MSG
   OPT <--> MSG
+  CAC <--> MSG
   USG <--> MSG
   MSG --> AUTH
   MSG --> CTX
@@ -52,14 +54,15 @@ flowchart LR
    - Serializes rich inline elements (`<a>`, `<strong>`, `<em>`) using positional `<tN>...</tN>` slots so translations preserve exact inline structure and only mutate `Text.nodeValue` in place.
    - Triggers the closed-Shadow-DOM **light-strip radar scan** (`translationOverlay.ts`), illuminating chunk outlines locally as the blue-purple beam passes.
 
-2. **Stage 2 — Context Analysis & Terminology Lookup (`src/background/contextAnalyzer.ts`, `webSearch.ts`)**
-   - Sends a compact page digest (title, headings, sample text, candidate proper nouns) to the configured LLM with function-calling tools.
+2. **Stage 2 — Context Analysis & Terminology Lookup (`src/background/contextAnalyzer.ts`, `webSearch.ts`, `src/shared/translationStyle.ts`)**
+   - Sends a compact page digest (title, headings, sample text, candidate proper nouns) plus the user's `translationStyle` preference (`balanced`, `professional`, `casual`, `humorous`) to the configured LLM with function-calling tools.
+   - Calibrates `tone` and `styleRules` to the page's actual genre so formal technical documentation remains rigorous even when a playful style is selected, while semi-formal tech blogs and community/forum threads adapt appropriately.
    - Resolves official localized names for proper nouns, games, characters, and domain terms via Wikidata, Wikipedia langlinks, and DuckDuckGo HTML parsing (no `DOMParser` required in SW).
    - Emits `CONTEXT_PROGRESS` events so the content script highlights matching proper nouns on the page with blue-purple boxes while reporting clean user-facing intent to the popup.
 
 3. **Stage 3 — Viewport-Prioritized Batched Translation (`src/content/pageController.ts`, `src/background/translator.ts`)**
    - Translates the initial viewport (±1.5 screens) first using a fast small first batch, then packs subsequent batches up to 36 items / 4,800 chars and lazily translates far-offscreen content on scroll.
-   - Sorts glossary terms deterministically, warms Batch 1, and attaches `prompt_cache_key` (GPT) or gated `cache_control` (Claude) with automatic 400 fallback to maximize server-side KV cache hit rates.
+   - Enforces the calibrated style brief and UI/glossary guardrails with genre-aware sampling temperature (`0.12`–`0.28`), sorts glossary terms deterministically, warms Batch 1, and attaches `prompt_cache_key` (GPT) or gated `cache_control` (Claude) with automatic 400 fallback to maximize server-side KV cache hit rates.
    - Re-renders translated text in place and supports lossless restore (`RESTORE_PAGE_ORIGINAL`) at any time.
 
 ## Caching & DOM Identity
@@ -75,6 +78,8 @@ Dynamic menus, tooltips, and SPA portals frequently unmount/remount with regener
 ### Capacity-Only Persistent Cache (`src/shared/persistentCache.ts`, `cachePolicy.ts`)
 
 - Stores deflate-raw compressed bundles across L1 route bundles, L2 origin UI bundles, L3 long-text cross-origin-scoped content index, page briefs, and origin glossaries.
+- **Style isolation, fallback & glossary sharing:** Non-default translation styles suffix route, UI, content-index, and brief keys (`::style=<id>`) while keeping default `"balanced"` keys unchanged and sharing verified `originGlossary` entries across styles. When `styleCacheBehavior` is `"reuse"` (default), misses on the active style fall back read-only to the most recently used cached entry from another style without copying it into the current style's keyspace; `"update"` retranslates misses in the new style while preserving earlier styles separately.
+- **Per-domain cache management:** `listDomains()`, `getDomainSummary()`, and `clearDomain()` aggregate and atomically purge all cache tiers (L1 route, L2 origin UI, L3 content index, page briefs, and origin glossaries across IndexedDB, `chrome.storage.session`, background memory, and open tab content scripts via `CACHE_INVALIDATED`), surfaced in a dedicated Site cache tab (`cache.html` / `src/cache/` with overview metrics, domain search, style filter, sorting, progressive chunking, and per-site Clear) and the toolbar Popup (current-site cache size + 1-click Clear).
 - **Capacity-only retention:** Cached records are **never** expired or proactively purged while total bytes stay within the user's configured MB limit (`0`–`200 MB`, default `50 MB`). Oldest unused records are evicted via LRU strictly when the cap is exceeded.
 
 ## Zero-Intrusion Progress & Visual System
@@ -94,6 +99,6 @@ Canvas overlays (`translationOverlay.ts`) measure backing dimensions and DPR sca
 
 ## Build, Icons & Release Pipeline
 
-- **Dual zero-dependency build (`scripts/build.mjs`):** Bundles `background.js`, `options.js`, `usage.js`, `popup.js` (ESM) and `content.js` (IIFE) via Bun (`bun run build`) or esbuild (`npm run build:node`), copying `public/` verbatim into `dist/`.
+- **Dual zero-dependency build (`scripts/build.mjs`):** Bundles `background.js`, `options.js`, `cache.js`, `usage.js`, `popup.js` (ESM) and `content.js` (IIFE) via Bun (`bun run build`) or esbuild (`npm run build:node`), copying `public/` verbatim into `dist/`.
 - **SVG icon source of truth (`public/icons/logo.svg`, `scripts/generate-icons.mjs`):** UI pages render `logo.svg` directly; `bun run icons` rasterizes `icon-{16,32,48,128}.png` via headless Chrome/Edge (or `resvg`/`rsvg-convert` fallback) with per-size vector dimensions.
 - **Deterministic packaging & CWS API v2 (`scripts/package.mjs`, `scripts/publish-cws.mjs`):** Validates `dist/manifest.json` integrity and version alignment, produces reproducible POSIX ZIPs + SHA256 files, and publishes via Chrome Web Store API v2 (`:upload`, `:fetchStatus`, `:publish`).

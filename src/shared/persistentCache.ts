@@ -13,13 +13,22 @@ import {
   normalizeCacheMaxSizeMb,
   normalizeContentSource
 } from "./cachePolicy.js";
+import {
+  TRANSLATION_STYLES,
+  extractStyleFromCacheKey,
+  getStyleCacheSuffix
+} from "./translationStyle.js";
+import { extractDomainFromCacheKey, normalizeCacheDomain } from "./urlRoute.js";
 import type {
+  ContentCacheLookupResult,
   ContentCacheQueryItem,
+  DomainCacheSummary,
   GlossaryEntry,
   PersistentCacheStats,
   SerializedIdentityCacheEntry,
   TextBlockRole,
-  TranslationBrief
+  TranslationBrief,
+  TranslationStyle
 } from "./types.js";
 
 export {
@@ -116,8 +125,26 @@ export interface CacheEvictCandidate {
   byteSize: number;
 }
 
+export interface StoredBundleMetadata {
+  key: string;
+  kind: BundleKind;
+  byteSize: number;
+  rawBytes: number;
+  entryCount: number;
+  updatedAt: number;
+  lastUsedAt: number;
+}
+
+export interface StoredContentMetadata {
+  key: string;
+  byteSize: number;
+  updatedAt: number;
+  lastUsedAt: number;
+}
+
 export interface PersistentCacheDriver {
   getBundle(key: string): Promise<StoredBundleRecord | null>;
+  getBundlesMany(keys: string[]): Promise<Array<StoredBundleRecord | null>>;
   putBundle(record: StoredBundleRecord): Promise<StoredMetaRecord>;
   touchBundle(key: string, lastUsedAt: number): Promise<void>;
   deleteBundle(key: string): Promise<void>;
@@ -130,6 +157,12 @@ export interface PersistentCacheDriver {
     savedCharsDelta: number
   ): Promise<void>;
   deleteContentKeys(keys: string[]): Promise<void>;
+
+  listBundleMetadata(): Promise<StoredBundleMetadata[]>;
+  listContentMetadata(): Promise<StoredContentMetadata[]>;
+  deleteByKeyPredicate(
+    predicate: (key: string) => boolean
+  ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }>;
 
   recordHits(hitDelta: number, savedCharsDelta: number): Promise<void>;
   getMeta(): Promise<StoredMetaRecord>;
@@ -406,13 +439,15 @@ export function buildContentIndexKey(params: {
   origin: string;
   targetLanguage: string;
   modelId: string;
+  translationStyle?: TranslationStyle;
   source: string;
   role: TextBlockRole;
   hasSlots: boolean;
   slotCount: number;
 }): string {
   const fp = computeContentFingerprint128(params);
-  return `c::${params.origin}::${params.targetLanguage}::${params.modelId || "default"}::${CACHE_PROMPT_VERSION}::${fp}`;
+  const styleSuffix = getStyleCacheSuffix(params.translationStyle);
+  return `c::${params.origin}::${params.targetLanguage}::${params.modelId || "default"}${styleSuffix}::${CACHE_PROMPT_VERSION}::${fp}`;
 }
 
 function estimateContentRecordBytes(key: string, source: string, translated: string): number {
@@ -502,6 +537,30 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
       tx.objectStore(BUNDLES_STORE).get(key)
     )) as StoredBundleRecord | undefined;
     return rec ?? null;
+  }
+
+  async getBundlesMany(keys: string[]): Promise<Array<StoredBundleRecord | null>> {
+    if (keys.length === 0) return [];
+    const db = await this.openDb();
+    const tx = db.transaction(BUNDLES_STORE, "readonly");
+    const store = tx.objectStore(BUNDLES_STORE);
+    const results: Array<StoredBundleRecord | null> = new Array(keys.length).fill(null);
+
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("getBundlesMany failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("getBundlesMany aborted"));
+
+      for (let i = 0; i < keys.length; i++) {
+        const idx = i;
+        const req = store.get(keys[idx]!);
+        req.onsuccess = () => {
+          results[idx] = (req.result as StoredBundleRecord | undefined) ?? null;
+        };
+      }
+    });
+
+    return results;
   }
 
   async putBundle(record: StoredBundleRecord): Promise<StoredMetaRecord> {
@@ -961,6 +1020,167 @@ export class IndexedDbCacheDriver implements PersistentCacheDriver {
     await idbTxComplete(tx);
     return empty;
   }
+
+  async listBundleMetadata(): Promise<StoredBundleMetadata[]> {
+    const db = await this.openDb();
+    const tx = db.transaction(BUNDLES_STORE, "readonly");
+    const store = tx.objectStore(BUNDLES_STORE);
+    const results: StoredBundleMetadata[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("listBundleMetadata failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("listBundleMetadata aborted"));
+
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const rec = cursor.value as StoredBundleRecord;
+        results.push({
+          key: rec.key,
+          kind: rec.kind,
+          byteSize: rec.byteSize,
+          rawBytes: rec.rawBytes,
+          entryCount: rec.entryCount,
+          updatedAt: rec.updatedAt,
+          lastUsedAt: rec.lastUsedAt
+        });
+        cursor.continue();
+      };
+    });
+
+    return results;
+  }
+
+  async listContentMetadata(): Promise<StoredContentMetadata[]> {
+    const db = await this.openDb();
+    const tx = db.transaction(CONTENT_STORE, "readonly");
+    const store = tx.objectStore(CONTENT_STORE);
+    const results: StoredContentMetadata[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("listContentMetadata failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("listContentMetadata aborted"));
+
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const rec = cursor.value as StoredContentRecord;
+        results.push({
+          key: rec.key,
+          byteSize: rec.byteSize,
+          updatedAt: rec.updatedAt,
+          lastUsedAt: rec.lastUsedAt
+        });
+        cursor.continue();
+      };
+    });
+
+    return results;
+  }
+
+  async deleteByKeyPredicate(
+    predicate: (key: string) => boolean
+  ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }> {
+    const db = await this.openDb();
+    const tx = db.transaction([BUNDLES_STORE, CONTENT_STORE, META_STORE], "readwrite");
+    const bundleStore = tx.objectStore(BUNDLES_STORE);
+    const contentStore = tx.objectStore(CONTENT_STORE);
+    const metaStore = tx.objectStore(META_STORE);
+
+    let deletedCount = 0;
+    let freedBytes = 0;
+    let freedRawBytes = 0;
+    let bundleDeletes = 0;
+    let contentDeletes = 0;
+    const kindDeltas: Record<BundleKind, number> = {
+      route: 0,
+      "origin-ui": 0,
+      brief: 0,
+      glossary: 0
+    };
+    let finalMeta = createEmptyMeta();
+
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("deleteByKeyPredicate failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("deleteByKeyPredicate aborted"));
+
+      let pending = 3;
+      let metaRaw: StoredMetaRecord | undefined;
+
+      const finish = () => {
+        if (--pending > 0) return;
+        const meta = normalizeMeta(metaRaw);
+        if (deletedCount > 0) {
+          meta.totalBytes = Math.max(0, meta.totalBytes - freedBytes);
+          meta.totalRawBytes = Math.max(0, meta.totalRawBytes - freedRawBytes);
+          meta.bundleCount = Math.max(0, meta.bundleCount - bundleDeletes);
+          meta.contentEntryCount = Math.max(0, meta.contentEntryCount - contentDeletes);
+          for (const kind of Object.keys(kindDeltas) as BundleKind[]) {
+            if (kindDeltas[kind] !== 0) {
+              applyBundleKindDelta(meta, kind, -kindDeltas[kind]);
+            }
+          }
+          if (meta.bundleCount === 0 && meta.contentEntryCount === 0) {
+            meta.totalBytes = 0;
+            meta.totalRawBytes = 0;
+          }
+          meta.updatedAt = Date.now();
+          metaStore.put(meta);
+        }
+        finalMeta = meta;
+      };
+
+      const metaReq = metaStore.get(META_RECORD_KEY);
+      metaReq.onsuccess = () => {
+        metaRaw = metaReq.result as StoredMetaRecord | undefined;
+        finish();
+      };
+
+      const bundleCursorReq = bundleStore.openCursor();
+      bundleCursorReq.onsuccess = () => {
+        const cursor = bundleCursorReq.result;
+        if (!cursor) {
+          finish();
+          return;
+        }
+        const rec = cursor.value as StoredBundleRecord;
+        if (predicate(rec.key)) {
+          deletedCount += 1;
+          bundleDeletes += 1;
+          freedBytes += rec.byteSize;
+          freedRawBytes += rec.rawBytes;
+          kindDeltas[rec.kind] += 1;
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+
+      const contentCursorReq = contentStore.openCursor();
+      contentCursorReq.onsuccess = () => {
+        const cursor = contentCursorReq.result;
+        if (!cursor) {
+          finish();
+          return;
+        }
+        const rec = cursor.value as StoredContentRecord;
+        if (predicate(rec.key)) {
+          deletedCount += 1;
+          contentDeletes += 1;
+          freedBytes += rec.byteSize;
+          freedRawBytes += rec.byteSize;
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+    });
+
+    return { deletedCount, freedBytes, meta: finalMeta };
+  }
 }
 
 // ---------- In-Memory Driver (Unit Tests & Non-IDB Fallback) ----------
@@ -973,6 +1193,13 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
   async getBundle(key: string): Promise<StoredBundleRecord | null> {
     const rec = this.bundles.get(key);
     return rec ? { ...rec, payload: new Uint8Array(rec.payload) } : null;
+  }
+
+  async getBundlesMany(keys: string[]): Promise<Array<StoredBundleRecord | null>> {
+    return keys.map((k) => {
+      const rec = this.bundles.get(k);
+      return rec ? { ...rec, payload: new Uint8Array(rec.payload) } : null;
+    });
   }
 
   async putBundle(record: StoredBundleRecord): Promise<StoredMetaRecord> {
@@ -1143,6 +1370,65 @@ export class MemoryCacheDriver implements PersistentCacheDriver {
     this.meta = createEmptyMeta(Date.now());
     return { ...this.meta };
   }
+
+  async listBundleMetadata(): Promise<StoredBundleMetadata[]> {
+    return Array.from(this.bundles.values()).map((rec) => ({
+      key: rec.key,
+      kind: rec.kind,
+      byteSize: rec.byteSize,
+      rawBytes: rec.rawBytes,
+      entryCount: rec.entryCount,
+      updatedAt: rec.updatedAt,
+      lastUsedAt: rec.lastUsedAt
+    }));
+  }
+
+  async listContentMetadata(): Promise<StoredContentMetadata[]> {
+    return Array.from(this.content.values()).map((rec) => ({
+      key: rec.key,
+      byteSize: rec.byteSize,
+      updatedAt: rec.updatedAt,
+      lastUsedAt: rec.lastUsedAt
+    }));
+  }
+
+  async deleteByKeyPredicate(
+    predicate: (key: string) => boolean
+  ): Promise<{ deletedCount: number; freedBytes: number; meta: StoredMetaRecord }> {
+    let deletedCount = 0;
+    let freedBytes = 0;
+
+    for (const [key, rec] of Array.from(this.bundles.entries())) {
+      if (!predicate(key)) continue;
+      this.bundles.delete(key);
+      deletedCount += 1;
+      freedBytes += rec.byteSize;
+      this.meta.totalBytes = Math.max(0, this.meta.totalBytes - rec.byteSize);
+      this.meta.totalRawBytes = Math.max(0, this.meta.totalRawBytes - rec.rawBytes);
+      this.meta.bundleCount = Math.max(0, this.meta.bundleCount - 1);
+      applyBundleKindDelta(this.meta, rec.kind, -1);
+    }
+
+    for (const [key, rec] of Array.from(this.content.entries())) {
+      if (!predicate(key)) continue;
+      this.content.delete(key);
+      deletedCount += 1;
+      freedBytes += rec.byteSize;
+      this.meta.totalBytes = Math.max(0, this.meta.totalBytes - rec.byteSize);
+      this.meta.totalRawBytes = Math.max(0, this.meta.totalRawBytes - rec.byteSize);
+      this.meta.contentEntryCount = Math.max(0, this.meta.contentEntryCount - 1);
+    }
+
+    if (deletedCount > 0) {
+      if (this.meta.bundleCount === 0 && this.meta.contentEntryCount === 0) {
+        this.meta.totalBytes = 0;
+        this.meta.totalRawBytes = 0;
+      }
+      this.meta.updatedAt = Date.now();
+    }
+
+    return { deletedCount, freedBytes, meta: { ...this.meta } };
+  }
 }
 
 // ---------- High-Level Persistent Translation Cache Manager ----------
@@ -1244,6 +1530,82 @@ export class PersistentTranslationCache {
     }
   }
 
+  private async readIdentityBundlesWithFallback(
+    primaryKey: string,
+    fallbackKeys: string[],
+    maxSizeMb: number
+  ): Promise<{
+    primary: SerializedIdentityCacheEntry[];
+    fallback: SerializedIdentityCacheEntry[];
+  }> {
+    if (this.resolveMaxBytes(maxSizeMb) <= 0) {
+      return { primary: [], fallback: [] };
+    }
+
+    try {
+      const allKeys = [primaryKey, ...fallbackKeys];
+      const records = await this.driver.getBundlesMany(allKeys);
+      const now = this.nowFn();
+
+      let primary: SerializedIdentityCacheEntry[] = [];
+      const primaryRec = records[0];
+      if (primaryRec) {
+        const decoded = await decompressJsonPayload<unknown>(
+          primaryRec.payload,
+          primaryRec.compressed
+        );
+        if (decoded === null) {
+          void this.driver.deleteBundle(primaryRec.key).catch(() => {});
+        } else {
+          primary = decodeIdentityEntries(decoded);
+          if (now - primaryRec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+            void this.driver.touchBundle(primaryRec.key, now).catch(() => {});
+          }
+        }
+      }
+
+      const fallbackRecords: StoredBundleRecord[] = [];
+      for (let i = 1; i < records.length; i++) {
+        const rec = records[i];
+        if (rec) fallbackRecords.push(rec);
+      }
+      if (fallbackRecords.length === 0) {
+        return { primary, fallback: [] };
+      }
+
+      // Sort ascending by recency so newer style bundles override older ones per exactId
+      // and sit last in lookup priority order without mutating primary storage.
+      fallbackRecords.sort(
+        (a, b) => a.lastUsedAt - b.lastUsedAt || a.updatedAt - b.updatedAt
+      );
+
+      const mergedByExactId = new Map<string, SerializedIdentityCacheEntry>();
+      for (const rec of fallbackRecords) {
+        const decoded = await decompressJsonPayload<unknown>(rec.payload, rec.compressed);
+        if (decoded === null) {
+          void this.driver.deleteBundle(rec.key).catch(() => {});
+          continue;
+        }
+        const entries = decodeIdentityEntries(decoded);
+        if (entries.length === 0) continue;
+        if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+          void this.driver.touchBundle(rec.key, now).catch(() => {});
+        }
+        for (const entry of entries) {
+          mergedByExactId.delete(entry.exactId);
+          mergedByExactId.set(entry.exactId, entry);
+        }
+      }
+
+      return {
+        primary,
+        fallback: Array.from(mergedByExactId.values())
+      };
+    } catch {
+      return { primary: [], fallback: [] };
+    }
+  }
+
   // ---- L1: Route Identity Bundle ----
 
   async getRouteEntries(
@@ -1255,6 +1617,21 @@ export class PersistentTranslationCache {
       maxSizeMb
     );
     return decodeIdentityEntries(raw);
+  }
+
+  async getRouteEntriesWithFallback(
+    primaryRouteScopeKey: string,
+    fallbackRouteScopeKeys: string[],
+    maxSizeMb: number
+  ): Promise<{
+    primary: SerializedIdentityCacheEntry[];
+    fallback: SerializedIdentityCacheEntry[];
+  }> {
+    return this.readIdentityBundlesWithFallback(
+      this.makeRouteKey(primaryRouteScopeKey),
+      fallbackRouteScopeKeys.map((k) => this.makeRouteKey(k)),
+      maxSizeMb
+    );
   }
 
   async mergeRouteEntries(
@@ -1319,6 +1696,21 @@ export class PersistentTranslationCache {
     return decodeIdentityEntries(raw);
   }
 
+  async getOriginUiEntriesWithFallback(
+    primaryOriginScopeKey: string,
+    fallbackOriginScopeKeys: string[],
+    maxSizeMb: number
+  ): Promise<{
+    primary: SerializedIdentityCacheEntry[];
+    fallback: SerializedIdentityCacheEntry[];
+  }> {
+    return this.readIdentityBundlesWithFallback(
+      this.makeOriginUiKey(primaryOriginScopeKey),
+      fallbackOriginScopeKeys.map((k) => this.makeOriginUiKey(k)),
+      maxSizeMb
+    );
+  }
+
   async mergeOriginUiEntries(
     originScopeKey: string,
     incoming: SerializedIdentityCacheEntry[],
@@ -1379,11 +1771,28 @@ export class PersistentTranslationCache {
     origin: string;
     targetLanguage: string;
     modelId: string;
+    translationStyle?: TranslationStyle;
     items: ContentCacheQueryItem[];
     maxSizeMb: number;
   }): Promise<Record<string, string>> {
+    const result = await this.lookupContentEntriesWithFallback({
+      ...params,
+      fallbackStyles: []
+    });
+    return result.hits;
+  }
+
+  async lookupContentEntriesWithFallback(params: {
+    origin: string;
+    targetLanguage: string;
+    modelId: string;
+    translationStyle?: TranslationStyle;
+    fallbackStyles?: TranslationStyle[];
+    items: ContentCacheQueryItem[];
+    maxSizeMb: number;
+  }): Promise<ContentCacheLookupResult> {
     if (this.resolveMaxBytes(params.maxSizeMb) <= 0 || params.items.length === 0) {
-      return {};
+      return { hits: {}, fallbackIds: [] };
     }
 
     const candidates: Array<{ item: ContentCacheQueryItem; canonical: string; key: string }> = [];
@@ -1394,6 +1803,7 @@ export class PersistentTranslationCache {
         origin: params.origin,
         targetLanguage: params.targetLanguage,
         modelId: params.modelId,
+        translationStyle: params.translationStyle,
         source: canonical,
         role: item.role,
         hasSlots: item.hasSlots,
@@ -1402,36 +1812,99 @@ export class PersistentTranslationCache {
       candidates.push({ item, canonical, key });
     }
 
-    if (candidates.length === 0) return {};
+    if (candidates.length === 0) return { hits: {}, fallbackIds: [] };
 
     try {
       const records = await this.driver.getContentMany(candidates.map((c) => c.key));
       const now = this.nowFn();
       const hits: Record<string, string> = {};
+      const fallbackIds: string[] = [];
       const toTouch: Array<{ key: string; lastUsedAt: number }> = [];
+      const missed: Array<{ item: ContentCacheQueryItem; canonical: string }> = [];
       let hitCount = 0;
       let savedChars = 0;
 
       for (let i = 0; i < candidates.length; i++) {
         const rec = records[i];
-        if (!rec) continue;
         const { item, canonical, key } = candidates[i]!;
 
-        // Exact source & slot-shape verification eliminates hash collision risk completely
         if (
-          rec.source !== canonical ||
-          rec.role !== item.role ||
-          rec.hasSlots !== item.hasSlots ||
-          rec.slotCount !== item.slotCount
+          rec &&
+          rec.source === canonical &&
+          rec.role === item.role &&
+          rec.hasSlots === item.hasSlots &&
+          rec.slotCount === item.slotCount
         ) {
-          continue;
+          hits[item.id] = rec.translated;
+          hitCount += 1;
+          savedChars += canonical.length + rec.translated.length;
+          if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+            toTouch.push({ key, lastUsedAt: now });
+          }
+        } else {
+          missed.push({ item, canonical });
+        }
+      }
+
+      const fallbackStyles = params.fallbackStyles ?? [];
+      if (missed.length > 0 && fallbackStyles.length > 0) {
+        const fallbackKeys: string[] = [];
+        for (const miss of missed) {
+          for (const style of fallbackStyles) {
+            fallbackKeys.push(
+              buildContentIndexKey({
+                origin: params.origin,
+                targetLanguage: params.targetLanguage,
+                modelId: params.modelId,
+                translationStyle: style,
+                source: miss.canonical,
+                role: miss.item.role,
+                hasSlots: miss.item.hasSlots,
+                slotCount: miss.item.slotCount
+              })
+            );
+          }
         }
 
-        hits[item.id] = rec.translated;
-        hitCount += 1;
-        savedChars += canonical.length + rec.translated.length;
-        if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
-          toTouch.push({ key, lastUsedAt: now });
+        const fallbackRecords = await this.driver.getContentMany(fallbackKeys);
+        const stride = fallbackStyles.length;
+
+        for (let m = 0; m < missed.length; m++) {
+          const { item, canonical } = missed[m]!;
+          let bestRec: StoredContentRecord | null = null;
+          let bestKey = "";
+
+          for (let s = 0; s < stride; s++) {
+            const idx = m * stride + s;
+            const rec = fallbackRecords[idx];
+            if (!rec) continue;
+            if (
+              rec.source !== canonical ||
+              rec.role !== item.role ||
+              rec.hasSlots !== item.hasSlots ||
+              rec.slotCount !== item.slotCount
+            ) {
+              continue;
+            }
+            if (
+              !bestRec ||
+              rec.lastUsedAt > bestRec.lastUsedAt ||
+              (rec.lastUsedAt === bestRec.lastUsedAt && rec.updatedAt > bestRec.updatedAt)
+            ) {
+              bestRec = rec;
+              bestKey = fallbackKeys[idx]!;
+            }
+          }
+
+          if (bestRec) {
+            hits[item.id] = bestRec.translated;
+            fallbackIds.push(item.id);
+            hitCount += 1;
+            savedChars += canonical.length + bestRec.translated.length;
+            if (now - bestRec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+              toTouch.push({ key: bestKey, lastUsedAt: now });
+            }
+          }
         }
       }
 
@@ -1439,9 +1912,9 @@ export class PersistentTranslationCache {
         void this.driver.touchContentMany(toTouch, hitCount, savedChars).catch(() => {});
       }
 
-      return hits;
+      return { hits, fallbackIds };
     } catch {
-      return {};
+      return { hits: {}, fallbackIds: [] };
     }
   }
 
@@ -1449,6 +1922,7 @@ export class PersistentTranslationCache {
     origin: string;
     targetLanguage: string;
     modelId: string;
+    translationStyle?: TranslationStyle;
     entries: SerializedIdentityCacheEntry[];
     maxSizeMb: number;
   }): Promise<void> {
@@ -1466,6 +1940,7 @@ export class PersistentTranslationCache {
         origin: params.origin,
         targetLanguage: params.targetLanguage,
         modelId: params.modelId,
+        translationStyle: params.translationStyle,
         source: canonical,
         role: entry.role,
         hasSlots: entry.hasSlots,
@@ -1499,6 +1974,67 @@ export class PersistentTranslationCache {
 
   async getBrief(briefScopeKey: string, maxSizeMb: number): Promise<TranslationBrief | null> {
     return this.readBundlePayload<TranslationBrief>(this.makeBriefKey(briefScopeKey), maxSizeMb);
+  }
+
+  async getBriefWithFallback(
+    primaryBriefScopeKey: string,
+    fallbackBriefScopeKeys: string[],
+    maxSizeMb: number
+  ): Promise<{ brief: TranslationBrief; isFallback: boolean } | null> {
+    if (this.resolveMaxBytes(maxSizeMb) <= 0) return null;
+
+    try {
+      const keys = [
+        this.makeBriefKey(primaryBriefScopeKey),
+        ...fallbackBriefScopeKeys.map((k) => this.makeBriefKey(k))
+      ];
+      const records = await this.driver.getBundlesMany(keys);
+      const now = this.nowFn();
+
+      const primaryRec = records[0];
+      if (primaryRec) {
+        const decoded = await decompressJsonPayload<TranslationBrief>(
+          primaryRec.payload,
+          primaryRec.compressed
+        );
+        if (decoded === null) {
+          void this.driver.deleteBundle(primaryRec.key).catch(() => {});
+        } else {
+          if (now - primaryRec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+            void this.driver.touchBundle(primaryRec.key, now).catch(() => {});
+          }
+          return { brief: decoded, isFallback: false };
+        }
+      }
+
+      const fallbackRecords: StoredBundleRecord[] = [];
+      for (let i = 1; i < records.length; i++) {
+        const rec = records[i];
+        if (rec) fallbackRecords.push(rec);
+      }
+      fallbackRecords.sort(
+        (a, b) => b.lastUsedAt - a.lastUsedAt || b.updatedAt - a.updatedAt
+      );
+
+      for (const rec of fallbackRecords) {
+        const decoded = await decompressJsonPayload<TranslationBrief>(
+          rec.payload,
+          rec.compressed
+        );
+        if (decoded === null) {
+          void this.driver.deleteBundle(rec.key).catch(() => {});
+          continue;
+        }
+        if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+          void this.driver.touchBundle(rec.key, now).catch(() => {});
+        }
+        return { brief: decoded, isFallback: true };
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   async putBrief(
@@ -1658,11 +2194,164 @@ export class PersistentTranslationCache {
 
   async clearAll(maxSizeMb: number): Promise<PersistentCacheStats> {
     try {
+      await Promise.allSettled(Array.from(this.writeQueues.values()));
       await this.driver.clearAll();
     } catch {
       // Non-fatal
     }
     return this.getStats(maxSizeMb);
+  }
+
+  // ---- Per-Domain Inspection & Clearing ----
+
+  async listDomains(): Promise<DomainCacheSummary[]> {
+    try {
+      const [bundles, contents] = await Promise.all([
+        this.driver.listBundleMetadata(),
+        this.driver.listContentMetadata()
+      ]);
+
+      interface DomainAccumulator {
+        domain: string;
+        totalBytes: number;
+        routeBundleCount: number;
+        originUiBundleCount: number;
+        contentEntryCount: number;
+        briefCount: number;
+        glossaryCount: number;
+        styles: Set<TranslationStyle>;
+        lastUsedAt: number;
+        updatedAt: number;
+      }
+
+      const map = new Map<string, DomainAccumulator>();
+      const getOrCreate = (domain: string): DomainAccumulator => {
+        let acc = map.get(domain);
+        if (!acc) {
+          acc = {
+            domain,
+            totalBytes: 0,
+            routeBundleCount: 0,
+            originUiBundleCount: 0,
+            contentEntryCount: 0,
+            briefCount: 0,
+            glossaryCount: 0,
+            styles: new Set<TranslationStyle>(),
+            lastUsedAt: 0,
+            updatedAt: 0
+          };
+          map.set(domain, acc);
+        }
+        return acc;
+      };
+
+      for (const b of bundles) {
+        const domain = extractDomainFromCacheKey(b.key);
+        if (!domain) continue;
+        const acc = getOrCreate(domain);
+        acc.totalBytes += Math.max(0, b.byteSize);
+        acc.lastUsedAt = Math.max(acc.lastUsedAt, b.lastUsedAt || 0);
+        acc.updatedAt = Math.max(acc.updatedAt, b.updatedAt || 0);
+        switch (b.kind) {
+          case "route":
+            acc.routeBundleCount += 1;
+            break;
+          case "origin-ui":
+            acc.originUiBundleCount += 1;
+            break;
+          case "brief":
+            acc.briefCount += 1;
+            break;
+          case "glossary":
+            acc.glossaryCount += 1;
+            break;
+        }
+        const style = extractStyleFromCacheKey(b.key);
+        if (style) acc.styles.add(style);
+      }
+
+      for (const c of contents) {
+        const domain = extractDomainFromCacheKey(c.key);
+        if (!domain) continue;
+        const acc = getOrCreate(domain);
+        acc.totalBytes += Math.max(0, c.byteSize);
+        acc.contentEntryCount += 1;
+        acc.lastUsedAt = Math.max(acc.lastUsedAt, c.lastUsedAt || 0);
+        acc.updatedAt = Math.max(acc.updatedAt, c.updatedAt || 0);
+        const style = extractStyleFromCacheKey(c.key);
+        if (style) acc.styles.add(style);
+      }
+
+      const styleOrder = TRANSLATION_STYLES.map((opt) => opt.id);
+      const summaries: DomainCacheSummary[] = Array.from(map.values()).map((acc) => ({
+        domain: acc.domain,
+        totalBytes: acc.totalBytes,
+        routeBundleCount: acc.routeBundleCount,
+        originUiBundleCount: acc.originUiBundleCount,
+        contentEntryCount: acc.contentEntryCount,
+        briefCount: acc.briefCount,
+        glossaryCount: acc.glossaryCount,
+        entryCount:
+          acc.routeBundleCount +
+          acc.originUiBundleCount +
+          acc.contentEntryCount +
+          acc.briefCount +
+          acc.glossaryCount,
+        styles: styleOrder.filter((s) => acc.styles.has(s)),
+        lastUsedAt: acc.lastUsedAt,
+        updatedAt: acc.updatedAt
+      }));
+
+      summaries.sort(
+        (a, b) =>
+          b.lastUsedAt - a.lastUsedAt ||
+          b.totalBytes - a.totalBytes ||
+          a.domain.localeCompare(b.domain)
+      );
+      return summaries;
+    } catch {
+      return [];
+    }
+  }
+
+  async getDomainSummary(domain: string): Promise<DomainCacheSummary | null> {
+    const target = normalizeCacheDomain(domain);
+    if (!target) return null;
+    const all = await this.listDomains();
+    return all.find((item) => item.domain === target) ?? null;
+  }
+
+  async clearDomain(
+    domain: string,
+    maxSizeMb: number
+  ): Promise<{ deletedCount: number; freedBytes: number; stats: PersistentCacheStats }> {
+    const target = normalizeCacheDomain(domain);
+    if (!target) {
+      return { deletedCount: 0, freedBytes: 0, stats: await this.getStats(maxSizeMb) };
+    }
+
+    try {
+      const pendingForDomain: Promise<void>[] = [];
+      for (const [key, promise] of this.writeQueues.entries()) {
+        if (extractDomainFromCacheKey(key) === target) {
+          pendingForDomain.push(promise);
+        }
+      }
+      if (pendingForDomain.length > 0) {
+        await Promise.allSettled(pendingForDomain);
+      }
+
+      const result = await this.driver.deleteByKeyPredicate(
+        (key) => extractDomainFromCacheKey(key) === target
+      );
+      return {
+        deletedCount: result.deletedCount,
+        freedBytes: result.freedBytes,
+        stats: await this.getStats(maxSizeMb)
+      };
+    } catch {
+      return { deletedCount: 0, freedBytes: 0, stats: await this.getStats(maxSizeMb) };
+    }
   }
 
   /**

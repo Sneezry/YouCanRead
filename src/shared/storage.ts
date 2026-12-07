@@ -7,6 +7,13 @@ import {
   DEFAULT_CACHE_MAX_SIZE_MB,
   normalizeCacheMaxSizeMb
 } from "./cachePolicy.js";
+import {
+  DEFAULT_STYLE_CACHE_BEHAVIOR,
+  DEFAULT_TRANSLATION_STYLE,
+  normalizeStyleCacheBehavior,
+  normalizeTranslationStyle
+} from "./translationStyle.js";
+import { extractDomainFromCacheKey, normalizeCacheDomain } from "./urlRoute.js";
 import type {
   DeviceFlowState,
   ExtensionSettings,
@@ -70,6 +77,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   auth: null,
   selectedModel: "",
   targetLanguage: DEFAULT_TARGET_LANGUAGE,
+  translationStyle: DEFAULT_TRANSLATION_STYLE,
+  styleCacheBehavior: DEFAULT_STYLE_CACHE_BEHAVIOR,
   cachedModels: [],
   cacheMaxSizeMb: DEFAULT_CACHE_MAX_SIZE_MB
 };
@@ -83,6 +92,8 @@ export async function getSettings(): Promise<ExtensionSettings> {
     targetLanguage: isSupportedTargetLanguage(stored?.targetLanguage)
       ? stored.targetLanguage
       : resolveDefaultTargetLanguage(),
+    translationStyle: normalizeTranslationStyle(stored?.translationStyle),
+    styleCacheBehavior: normalizeStyleCacheBehavior(stored?.styleCacheBehavior),
     cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
     cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
   };
@@ -102,6 +113,8 @@ export async function ensureInitialSettings(): Promise<ExtensionSettings> {
     auth: stored?.auth ?? null,
     selectedModel: stored?.selectedModel ?? "",
     targetLanguage: resolveDefaultTargetLanguage(),
+    translationStyle: normalizeTranslationStyle(stored?.translationStyle),
+    styleCacheBehavior: normalizeStyleCacheBehavior(stored?.styleCacheBehavior),
     cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
     cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
   };
@@ -114,6 +127,14 @@ export async function saveSettings(patch: Partial<ExtensionSettings>): Promise<E
   const next: ExtensionSettings = {
     ...current,
     ...patch,
+    translationStyle:
+      patch.translationStyle !== undefined
+        ? normalizeTranslationStyle(patch.translationStyle)
+        : current.translationStyle,
+    styleCacheBehavior:
+      patch.styleCacheBehavior !== undefined
+        ? normalizeStyleCacheBehavior(patch.styleCacheBehavior)
+        : current.styleCacheBehavior,
     cacheMaxSizeMb:
       patch.cacheMaxSizeMb !== undefined
         ? normalizeCacheMaxSizeMb(patch.cacheMaxSizeMb)
@@ -180,6 +201,33 @@ export async function getCachedBriefFromSession(key: string): Promise<Translatio
     const entry = store[key];
     if (!entry) return null;
     return entry.brief;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Looks up the most recently updated session-cached brief among candidate keys
+ * (used when `styleCacheBehavior === "reuse"` falls back across styles).
+ */
+export async function getMostRecentBriefFromSession(
+  keys: string[]
+): Promise<TranslationBrief | null> {
+  if (keys.length === 0) return null;
+  const area = getSessionStorageArea();
+  if (!area) return null;
+  try {
+    const result = await area.get(BRIEF_CACHE_KEY);
+    const store = (result[BRIEF_CACHE_KEY] as Record<string, StoredBriefRecord> | undefined) ?? {};
+    let best: StoredBriefRecord | null = null;
+    for (const key of keys) {
+      const entry = store[key];
+      if (!entry?.brief) continue;
+      if (!best || entry.updatedAt > best.updatedAt) {
+        best = entry;
+      }
+    }
+    return best ? best.brief : null;
   } catch {
     return null;
   }
@@ -397,6 +445,53 @@ export async function getOriginUiIdentityCacheFromSession(
   return getIdentityScopeFromSession(ORIGIN_UI_IDENTITY_CACHE_KEY, originScopeKey);
 }
 
+async function getMergedIdentityScopesFromSession(
+  storageKey: string,
+  scopeKeys: string[]
+): Promise<SerializedIdentityCacheEntry[]> {
+  if (scopeKeys.length === 0) return [];
+  const area = getSessionStorageArea();
+  if (!area) return [];
+  try {
+    const result = await area.get(storageKey);
+    const store =
+      (result[storageKey] as Record<string, StoredIdentityScopeRecord> | undefined) ?? {};
+    const matched: StoredIdentityScopeRecord[] = [];
+    for (const key of scopeKeys) {
+      const rec = store[key];
+      if (rec && Array.isArray(rec.entries) && rec.entries.length > 0) {
+        matched.push(rec);
+      }
+    }
+    if (matched.length === 0) return [];
+    // Sort ascending so newer scope records win per exactId and sit last in lookup priority.
+    matched.sort((a, b) => a.updatedAt - b.updatedAt);
+    const byExactId = new Map<string, SerializedIdentityCacheEntry>();
+    for (const rec of matched) {
+      for (const entry of rec.entries) {
+        if (!entry?.exactId || !entry.source || !entry.translated) continue;
+        byExactId.delete(entry.exactId);
+        byExactId.set(entry.exactId, entry);
+      }
+    }
+    return Array.from(byExactId.values());
+  } catch {
+    return [];
+  }
+}
+
+export async function getMergedRouteIdentityCacheFromSession(
+  routeScopeKeys: string[]
+): Promise<SerializedIdentityCacheEntry[]> {
+  return getMergedIdentityScopesFromSession(ROUTE_IDENTITY_CACHE_KEY, routeScopeKeys);
+}
+
+export async function getMergedOriginUiIdentityCacheFromSession(
+  originScopeKeys: string[]
+): Promise<SerializedIdentityCacheEntry[]> {
+  return getMergedIdentityScopesFromSession(ORIGIN_UI_IDENTITY_CACHE_KEY, originScopeKeys);
+}
+
 export async function mergeOriginUiIdentityCacheInSession(
   originScopeKey: string,
   incoming: SerializedIdentityCacheEntry[]
@@ -408,6 +503,61 @@ export async function mergeOriginUiIdentityCacheInSession(
     ORIGIN_UI_IDENTITY_MAX_SCOPES,
     ORIGIN_UI_IDENTITY_MAX_ITEMS
   );
+}
+
+const SESSION_TRANSLATION_CACHE_KEYS = [
+  BRIEF_CACHE_KEY,
+  ORIGIN_GLOSSARY_CACHE_KEY,
+  ORIGIN_UI_CACHE_KEY,
+  ROUTE_IDENTITY_CACHE_KEY,
+  ORIGIN_UI_IDENTITY_CACHE_KEY
+] as const;
+
+export async function clearSessionCachesForDomain(domain: string): Promise<number> {
+  const targetDomain = normalizeCacheDomain(domain);
+  if (!targetDomain) return 0;
+  const area = getSessionStorageArea();
+  if (!area) return 0;
+  try {
+    const result = await area.get([...SESSION_TRANSLATION_CACHE_KEYS]);
+    const updates: Record<string, Record<string, unknown>> = {};
+    let removed = 0;
+
+    for (const storageKey of SESSION_TRANSLATION_CACHE_KEYS) {
+      const store = result[storageKey] as Record<string, unknown> | undefined;
+      if (!store || typeof store !== "object") continue;
+      let changed = false;
+      const next: Record<string, unknown> = {};
+      for (const [entryKey, value] of Object.entries(store)) {
+        if (extractDomainFromCacheKey(entryKey) === targetDomain) {
+          removed++;
+          changed = true;
+        } else {
+          next[entryKey] = value;
+        }
+      }
+      if (changed) {
+        updates[storageKey] = next;
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await area.set(updates);
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
+export async function clearAllSessionTranslationCaches(): Promise<void> {
+  const area = getSessionStorageArea();
+  if (!area) return;
+  try {
+    await area.remove([...SESSION_TRANSLATION_CACHE_KEYS]);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export function pickDefaultModel(models: ModelOption[], currentModelId?: string): string {
