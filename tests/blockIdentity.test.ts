@@ -754,4 +754,45 @@ describe("hover menu unmount/remount 3-tier identity matching", () => {
     // Page title is NOT reusable across routes
     expect(cache2.lookup(otherRouteScope, titleId)).toBeNull();
   });
+
+  it("handles DOM-clobbered form.id (e.g. <form><input name='id'>) without throwing", () => {
+    const doc = new FakeDocument();
+    const clobberedInput = new FakeElement("input", { type: "hidden", name: "id", value: "gist-123" }, doc);
+    expect(isStableIdentifier(clobberedInput as unknown as string)).toBe(false);
+
+    // Form without an id attribute whose .id getter is clobbered by <input name="id">
+    const formNoId = new FakeElement("form", { class: "gist-actions" }, doc);
+    Object.defineProperty(formNoId, "id", {
+      get: () => clobberedInput,
+      configurable: true
+    });
+    const starBtn = new FakeElement("button", { type: "submit" }, doc).append("Star");
+    formNoId.append(clobberedInput, starBtn);
+
+    const starBlock = makeBlock("star-1", starBtn, "ui");
+    const starIds = computeBlockIdentities([starBlock]);
+    expect(starIds.get(starBlock)?.exactId).toBeTruthy();
+
+    // Form WITH an id attribute whose .id getter is clobbered by <input name="id">:
+    // safeGetElementId reads getAttribute("id") so the real form id still contributes to identity.
+    const formWithIdA = new FakeElement("form", { id: "gist-subscribe-form" }, doc);
+    const formWithIdB = new FakeElement("form", { id: "gist-unsubscribe-form" }, doc);
+    Object.defineProperty(formWithIdA, "id", {
+      get: () => clobberedInput,
+      configurable: true
+    });
+    Object.defineProperty(formWithIdB, "id", {
+      get: () => clobberedInput,
+      configurable: true
+    });
+    const btnA = new FakeElement("button", { type: "submit" }, doc).append("Subscribe");
+    const btnB = new FakeElement("button", { type: "submit" }, doc).append("Subscribe");
+    formWithIdA.append(btnA);
+    formWithIdB.append(btnB);
+
+    const blockA = makeBlock("sub-a", btnA, "ui");
+    const blockB = makeBlock("sub-b", btnB, "ui");
+    const ids = computeBlockIdentities([blockA, blockB]);
+    expect(ids.get(blockA)!.structuralId).not.toBe(ids.get(blockB)!.structuralId);
+  });
 });
