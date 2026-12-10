@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "设置"
   },
+  "navGlossary": {
+    "message": "术语表"
+  },
   "navCache": {
     "message": "站点缓存"
   },
@@ -1013,5 +1016,513 @@
   },
   "errorInvalidTranslationJson": {
     "message": "模型返回的翻译结果不是有效的 JSON 格式"
+  },
+  "glossaryPageTitle": {
+    "message": "术语表 · YouCanRead"
+  },
+  "glossaryHeading": {
+    "message": "术语表"
+  },
+  "glossaryActionAdd": {
+    "message": "添加术语"
+  },
+  "glossaryLoadingAria": {
+    "message": "正在加载术语表"
+  },
+  "glossaryEmptyTitle": {
+    "message": "还没有本地术语"
+  },
+  "glossaryEmptyDesc": {
+    "message": "翻译网页时查证过的专业术语会自动保存在这里，你也可以随时手动添加。"
+  },
+  "glossaryContextEmptyTitle": {
+    "message": "当前领域还没有术语"
+  },
+  "glossaryContextEmptyDesc": {
+    "message": "可以在此添加术语，或从其他领域移动过来。"
+  },
+  "glossaryContextsAria": {
+    "message": "领域列表"
+  },
+  "glossarySidebarSearchPlaceholder": {
+    "message": "筛选领域…"
+  },
+  "glossarySidebarSearchAria": {
+    "message": "筛选领域"
+  },
+  "glossarySidebarContextsHeading": {
+    "message": "领域"
+  },
+  "glossarySidebarEmpty": {
+    "message": "没有匹配的领域"
+  },
+  "glossarySidebarShowMore": {
+    "message": "显示更多（剩余 $COUNT$ 个）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossarySidebarSummary": {
+    "message": "共 $TOTAL$ 条 · 手动 $MANUAL$ 条",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "1,240"
+      },
+      "manual": {
+        "content": "$2",
+        "example": "42"
+      }
+    }
+  },
+  "glossaryContextPickerAria": {
+    "message": "切换领域"
+  },
+  "glossaryContextAll": {
+    "message": "全部术语"
+  },
+  "glossaryContextAliases": {
+    "message": "别名：$ALIASES$",
+    "placeholders": {
+      "aliases": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryContextRename": {
+    "message": "重命名"
+  },
+  "glossaryContextMerge": {
+    "message": "合并…"
+  },
+  "glossaryContextDelete": {
+    "message": "删除领域"
+  },
+  "glossaryAddTitle": {
+    "message": "添加术语"
+  },
+  "glossaryEditTitle": {
+    "message": "编辑术语"
+  },
+  "glossaryFieldSource": {
+    "message": "原文"
+  },
+  "glossaryFieldSourcePlaceholder": {
+    "message": "例如 Turbulent Timeways"
+  },
+  "glossaryFieldTarget": {
+    "message": "译文"
+  },
+  "glossaryFieldTargetPlaceholder": {
+    "message": "例如 紊乱时间流"
+  },
+  "glossaryFieldContext": {
+    "message": "领域"
+  },
+  "glossaryFieldContextPlaceholder": {
+    "message": "例如 魔兽世界 或 World of Warcraft"
+  },
+  "glossaryFieldLanguage": {
+    "message": "目标语言"
+  },
+  "glossaryFieldNote": {
+    "message": "备注（可选）"
+  },
+  "glossaryFieldNotePlaceholder": {
+    "message": "区分歧义或用法说明"
+  },
+  "glossaryActionSave": {
+    "message": "保存"
+  },
+  "glossaryActionEdit": {
+    "message": "编辑"
+  },
+  "glossaryActionDelete": {
+    "message": "删除"
+  },
+  "glossaryActionEditAria": {
+    "message": "编辑“$TERM$”",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryActionDeleteAria": {
+    "message": "删除“$TERM$”",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryInlineEditAria": {
+    "message": "编辑“$TERM$”的译文",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossarySearchPlaceholder": {
+    "message": "搜索原文、译文或备注…"
+  },
+  "glossarySearchAria": {
+    "message": "搜索术语"
+  },
+  "glossaryFilterLangAria": {
+    "message": "按目标语言筛选"
+  },
+  "glossaryFilterAllLangs": {
+    "message": "全部语言"
+  },
+  "glossaryFilterOriginAria": {
+    "message": "按来源筛选"
+  },
+  "glossaryFilterAllOrigins": {
+    "message": "全部"
+  },
+  "glossaryOriginManual": {
+    "message": "手动"
+  },
+  "glossaryOriginAuto": {
+    "message": "自动"
+  },
+  "glossaryOriginPack": {
+    "message": "词包"
+  },
+  "glossaryFilteredEmpty": {
+    "message": "没有匹配的术语"
+  },
+  "glossaryClearFilters": {
+    "message": "清除筛选"
+  },
+  "glossaryTableAria": {
+    "message": "术语表"
+  },
+  "glossarySelectAllAria": {
+    "message": "全选本页术语"
+  },
+  "glossarySelectRowAria": {
+    "message": "选择 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryColTerm": {
+    "message": "原文"
+  },
+  "glossaryColTarget": {
+    "message": "译文"
+  },
+  "glossaryColContext": {
+    "message": "领域"
+  },
+  "glossaryColSource": {
+    "message": "来源"
+  },
+  "glossaryColActions": {
+    "message": "操作"
+  },
+  "glossaryClickToEditTitle": {
+    "message": "点击直接编辑译文"
+  },
+  "glossaryPaginationAria": {
+    "message": "术语表分页"
+  },
+  "glossaryPaginationRange": {
+    "message": "第 $START$–$END$ 条，共 $TOTAL$ 条",
+    "placeholders": {
+      "start": {
+        "content": "$1",
+        "example": "1"
+      },
+      "end": {
+        "content": "$2",
+        "example": "25"
+      },
+      "total": {
+        "content": "$3",
+        "example": "1,240"
+      }
+    }
+  },
+  "glossaryPaginationEmpty": {
+    "message": "共 0 条"
+  },
+  "glossaryPaginationPerPageAria": {
+    "message": "每页条数"
+  },
+  "glossaryPaginationPerPageOption": {
+    "message": "$COUNT$ 条/页",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25"
+      }
+    }
+  },
+  "glossaryPaginationFirstAria": {
+    "message": "第一页"
+  },
+  "glossaryPaginationPrevAria": {
+    "message": "上一页"
+  },
+  "glossaryPaginationNextAria": {
+    "message": "下一页"
+  },
+  "glossaryPaginationLastAria": {
+    "message": "最后一页"
+  },
+  "glossaryPaginationPageAria": {
+    "message": "当前页码"
+  },
+  "glossaryPaginationOfPages": {
+    "message": "/ $TOTAL$ 页",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "glossaryBulkSelected": {
+    "message": "已选 $COUNT$ 项",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryBulkMove": {
+    "message": "移动到领域…"
+  },
+  "glossaryBulkDelete": {
+    "message": "删除所选"
+  },
+  "glossaryBulkClearSelection": {
+    "message": "取消选择"
+  },
+  "glossaryRenameDialogTitle": {
+    "message": "重命名领域"
+  },
+  "glossaryRenameDialogDesc": {
+    "message": "原名称会保留为别名，不会影响后续网页的自动匹配。"
+  },
+  "glossaryRenameInputLabel": {
+    "message": "领域名称"
+  },
+  "glossaryMergeDialogTitle": {
+    "message": "合并领域"
+  },
+  "glossaryMergeDialogDesc": {
+    "message": "将“$SOURCE$”下的全部术语与别名合并到目标领域。手动编辑的术语始终优先保留。",
+    "placeholders": {
+      "source": {
+        "content": "$1",
+        "example": "WoW"
+      }
+    }
+  },
+  "glossaryMergeTargetLabel": {
+    "message": "合并至"
+  },
+  "glossaryMergeConfirm": {
+    "message": "合并"
+  },
+  "glossaryMoveDialogTitle": {
+    "message": "移动 $COUNT$ 条术语",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "glossaryMoveDialogDesc": {
+    "message": "选择一个现有领域，或直接输入新的领域名称。"
+  },
+  "glossaryMoveConfirm": {
+    "message": "移动"
+  },
+  "glossaryDeleteTermTitle": {
+    "message": "删除“$TERM$”？",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryDeleteTermDesc": {
+    "message": "从本地术语表中删除该词条。除非你手动重新添加，否则自动查证不会再次写回。"
+  },
+  "glossaryDeleteTermConfirm": {
+    "message": "删除术语"
+  },
+  "glossaryDeleteBulkTitle": {
+    "message": "删除选中的 $COUNT$ 条术语？",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteBulkDesc": {
+    "message": "从本地术语表中删除所选词条，并阻止自动查证重新写回它们。"
+  },
+  "glossaryDeleteBulkConfirm": {
+    "message": "删除 $COUNT$ 条",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteContextTitle": {
+    "message": "删除领域“$CONTEXT$”？",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryDeleteContextDesc": {
+    "message": "将永久删除该领域及其下的全部 $COUNT$ 条术语。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossaryDeleteContextConfirm": {
+    "message": "删除领域"
+  },
+  "glossaryStatusSaved": {
+    "message": "已保存“$TERM$”",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedOne": {
+    "message": "已删除“$TERM$”",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedMany": {
+    "message": "已删除 $COUNT$ 条术语",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryStatusMoved": {
+    "message": "已将 $COUNT$ 条术语移动至 $CONTEXT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      },
+      "context": {
+        "content": "$2",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusRenamed": {
+    "message": "已将领域重命名为 $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusMerged": {
+    "message": "已合并至 $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusContextDeleted": {
+    "message": "已删除领域“$CONTEXT$”",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryValidationRequired": {
+    "message": "请填写原文和译文。"
+  },
+  "popupGlossaryTitle": {
+    "message": "本页术语"
+  },
+  "popupGlossaryAdd": {
+    "message": "+ 添加"
+  },
+  "popupGlossaryManage": {
+    "message": "管理全部"
+  },
+  "popupGlossaryMoreCount": {
+    "message": "在术语表中查看其余 $COUNT$ 条",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "popupGlossaryUpdated": {
+    "message": "术语已更新"
+  },
+  "popupGlossaryRetranslate": {
+    "message": "重新翻译"
+  },
+  "popupGlossaryEditAria": {
+    "message": "编辑 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "popupGlossaryDeleteAria": {
+    "message": "删除 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
   }
 }

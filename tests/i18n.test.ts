@@ -104,7 +104,7 @@ describe("Chrome _locales catalog integrity", () => {
       expect(enCatalog[key]).toBeDefined();
     }
 
-    for (const file of ["options.html", "cache.html", "popup.html", "usage.html"]) {
+    for (const file of ["options.html", "glossary.html", "cache.html", "popup.html", "usage.html"]) {
       const html = fs.readFileSync(path.join(ROOT_DIR, "public", file), "utf8");
       expect(html).toMatch(/<html\s+lang="en"/);
       const attrs = [

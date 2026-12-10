@@ -888,4 +888,42 @@ describe("hover menu unmount/remount 3-tier identity matching", () => {
     ).toHaveLength(1);
     expect(await getCachedBriefFromSession("https://beta.test/p1::zh-CN")).not.toBeNull();
   });
+
+  it("surgically prunes stale in-memory identity cache entries matching updated glossary terms while preserving correct & unrelated entries", () => {
+    const doc = new FakeDocument();
+    const staleEl = new FakeElement("p", { class: "guide-intro" }, doc);
+    const staleBlock = makeBlock("b1", staleEl, "paragraph", {
+      serializedText: "<t0>Turbulent Timeways</t0> rewards guide",
+      plainText: "Turbulent Timeways rewards guide",
+      hasSlots: true
+    });
+    const correctEl = new FakeElement("p", { class: "guide-note" }, doc);
+    const correctBlock = makeBlock("b2", correctEl, "paragraph", {
+      serializedText: "Turbulent Timeways returns next week",
+      plainText: "Turbulent Timeways returns next week"
+    });
+    const unrelatedEl = new FakeElement("p", { class: "guide-footer" }, doc);
+    const unrelatedBlock = makeBlock("b3", unrelatedEl, "paragraph", {
+      serializedText: "Weekly maintenance starts on Tuesday",
+      plainText: "Weekly maintenance starts on Tuesday"
+    });
+
+    const ids = computeBlockIdentities([staleBlock, correctBlock, unrelatedBlock]);
+    const cache = new TranslationIdentityCache();
+    cache.set(DEFAULT_SCOPE, ids.get(staleBlock)!, "<t0>动荡时光之路</t0>奖励指南");
+    cache.set(DEFAULT_SCOPE, ids.get(correctBlock)!, "紊乱时间流将于下周回归");
+    cache.set(DEFAULT_SCOPE, ids.get(unrelatedBlock)!, "每周维护于周二开始");
+
+    const removed = cache.pruneMatchingTerms(["Turbulent Timeways"], {
+      "Turbulent Timeways": "紊乱时间流"
+    });
+    expect(removed).toBeGreaterThanOrEqual(1);
+    expect(cache.lookup(DEFAULT_SCOPE, ids.get(staleBlock)!)).toBeNull();
+    expect(cache.lookup(DEFAULT_SCOPE, ids.get(correctBlock)!)?.translated).toBe(
+      "紊乱时间流将于下周回归"
+    );
+    expect(cache.lookup(DEFAULT_SCOPE, ids.get(unrelatedBlock)!)?.translated).toBe(
+      "每周维护于周二开始"
+    );
+  });
 });

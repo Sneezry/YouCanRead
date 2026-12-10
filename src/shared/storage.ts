@@ -8,6 +8,11 @@ import {
   normalizeCacheMaxSizeMb
 } from "./cachePolicy.js";
 import {
+  findMatchingGlossaryEntry,
+  isVerifiedGlossaryEntry,
+  mergeGlossaryEntries
+} from "./persistentCache.js";
+import {
   DEFAULT_STYLE_CACHE_BEHAVIOR,
   DEFAULT_TRANSLATION_STYLE,
   normalizeStyleCacheBehavior,
@@ -28,6 +33,7 @@ const COPILOT_SESSION_KEY = "youcanread_copilot_session_v1";
 const DEVICE_FLOW_KEY = "youcanread_device_flow_v1";
 const BRIEF_CACHE_KEY = "youcanread_brief_cache_v1";
 const ORIGIN_GLOSSARY_CACHE_KEY = "youcanread_origin_glossary_v1";
+const DOMAIN_GLOSSARY_CACHE_KEY = "youcanread_domain_glossary_v1";
 const ORIGIN_UI_CACHE_KEY = "youcanread_origin_ui_cache_v1";
 const ROUTE_IDENTITY_CACHE_KEY = "youcanread_route_identity_cache_v1";
 const ORIGIN_UI_IDENTITY_CACHE_KEY = "youcanread_origin_ui_identity_cache_v1";
@@ -36,6 +42,8 @@ const BRIEF_CACHE_MAX_ENTRIES = 50;
 
 const ORIGIN_GLOSSARY_MAX_ORIGINS = 30;
 const ORIGIN_GLOSSARY_MAX_TERMS = 60;
+const DOMAIN_GLOSSARY_MAX_DOMAINS = 30;
+const DOMAIN_GLOSSARY_MAX_TERMS = 100;
 
 const ORIGIN_UI_MAX_ORIGINS = 25;
 const ORIGIN_UI_MAX_ITEMS = 120;
@@ -283,19 +291,97 @@ export async function mergeOriginGlossaryInSession(
       (result[ORIGIN_GLOSSARY_CACHE_KEY] as Record<string, StoredOriginGlossaryRecord> | undefined) ??
       {};
     const existing = store[originKey]?.entries ?? [];
-    const mergedByKey = new Map<string, GlossaryEntry>();
-    for (const item of existing) {
-      mergedByKey.set(item.source.toLowerCase(), item);
-    }
-    for (const item of incoming) {
-      if (item.source && item.target) {
-        mergedByKey.set(item.source.toLowerCase(), item);
-      }
-    }
-    const mergedList = Array.from(mergedByKey.values()).slice(-ORIGIN_GLOSSARY_MAX_TERMS);
+    const mergedList = mergeGlossaryEntries(existing, incoming, ORIGIN_GLOSSARY_MAX_TERMS, "source");
     store[originKey] = { entries: mergedList, updatedAt: now };
     const pruned = pruneMapByLru(store, ORIGIN_GLOSSARY_MAX_ORIGINS);
     await area.set({ [ORIGIN_GLOSSARY_CACHE_KEY]: pruned });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function getDomainGlossaryFromSession(
+  domainSlug: string,
+  targetLanguage: string
+): Promise<GlossaryEntry[]> {
+  const area = getSessionStorageArea();
+  const slug = domainSlug.trim().toLowerCase();
+  if (!area || !slug || !targetLanguage) return [];
+  try {
+    const result = await area.get(DOMAIN_GLOSSARY_CACHE_KEY);
+    const store =
+      (result[DOMAIN_GLOSSARY_CACHE_KEY] as Record<string, StoredOriginGlossaryRecord> | undefined) ??
+      {};
+    const entry = store[`${targetLanguage}::${slug}`];
+    if (!entry) return [];
+    return Array.isArray(entry.entries) ? entry.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listDomainGlossarySlugsFromSession(
+  targetLanguage: string
+): Promise<string[]> {
+  const area = getSessionStorageArea();
+  if (!area || !targetLanguage) return [];
+  try {
+    const result = await area.get(DOMAIN_GLOSSARY_CACHE_KEY);
+    const store =
+      (result[DOMAIN_GLOSSARY_CACHE_KEY] as Record<string, StoredOriginGlossaryRecord> | undefined) ??
+      {};
+    const prefix = `${targetLanguage}::`;
+    return Object.keys(store)
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export async function lookupDomainGlossaryTermFromSession(params: {
+  domainSlugs: string[];
+  targetLanguage: string;
+  canonicalName?: string;
+  term?: string;
+}): Promise<GlossaryEntry | null> {
+  if (params.domainSlugs.length === 0 || !params.targetLanguage) return null;
+  const entries: GlossaryEntry[] = [];
+  for (const slug of params.domainSlugs) {
+    const list = await getDomainGlossaryFromSession(slug, params.targetLanguage);
+    entries.push(...list);
+  }
+  return findMatchingGlossaryEntry(entries, {
+    canonicalName: params.canonicalName,
+    term: params.term,
+    requireVerifiedOrHigh: true
+  });
+}
+
+export async function mergeDomainGlossaryInSession(
+  domainSlug: string,
+  targetLanguage: string,
+  incoming: GlossaryEntry[]
+): Promise<void> {
+  const slug = domainSlug.trim().toLowerCase();
+  if (!slug || !targetLanguage || incoming.length === 0) return;
+  const eligible = incoming.filter((entry) => isVerifiedGlossaryEntry(entry));
+  if (eligible.length === 0) return;
+  const area = getSessionStorageArea();
+  if (!area) return;
+  try {
+    const now = Date.now();
+    const result = await area.get(DOMAIN_GLOSSARY_CACHE_KEY);
+    const store =
+      (result[DOMAIN_GLOSSARY_CACHE_KEY] as Record<string, StoredOriginGlossaryRecord> | undefined) ??
+      {};
+    const key = `${targetLanguage}::${slug}`;
+    const existing = store[key]?.entries ?? [];
+    const mergedList = mergeGlossaryEntries(existing, eligible, DOMAIN_GLOSSARY_MAX_TERMS, "entity");
+    store[key] = { entries: mergedList, updatedAt: now };
+    const pruned = pruneMapByLru(store, DOMAIN_GLOSSARY_MAX_DOMAINS);
+    await area.set({ [DOMAIN_GLOSSARY_CACHE_KEY]: pruned });
   } catch {
     // Non-fatal
   }
@@ -508,6 +594,7 @@ export async function mergeOriginUiIdentityCacheInSession(
 const SESSION_TRANSLATION_CACHE_KEYS = [
   BRIEF_CACHE_KEY,
   ORIGIN_GLOSSARY_CACHE_KEY,
+  DOMAIN_GLOSSARY_CACHE_KEY,
   ORIGIN_UI_CACHE_KEY,
   ROUTE_IDENTITY_CACHE_KEY,
   ORIGIN_UI_IDENTITY_CACHE_KEY
@@ -529,6 +616,22 @@ export async function clearSessionCachesForDomain(domain: string): Promise<numbe
       let changed = false;
       const next: Record<string, unknown> = {};
       for (const [entryKey, value] of Object.entries(store)) {
+        if (storageKey === DOMAIN_GLOSSARY_CACHE_KEY) {
+          const rec = value as StoredOriginGlossaryRecord | undefined;
+          const entries = Array.isArray(rec?.entries) ? rec.entries : [];
+          const remaining = entries.filter(
+            (item) => normalizeCacheDomain(item.learnedFromDomain ?? "") !== targetDomain
+          );
+          if (remaining.length !== entries.length) {
+            changed = true;
+            if (remaining.length > 0 && rec) {
+              next[entryKey] = { ...rec, entries: remaining };
+            }
+          } else {
+            next[entryKey] = value;
+          }
+          continue;
+        }
         if (extractDomainFromCacheKey(entryKey) === targetDomain) {
           removed++;
           changed = true;

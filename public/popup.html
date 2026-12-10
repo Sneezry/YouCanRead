@@ -14,6 +14,9 @@
         <span class="popup-brand-name">YouCanRead</span>
       </div>
       <nav class="popup-nav" aria-label="Quick actions" data-i18n-aria-label="navQuickAria">
+        <a id="link-glossary" class="popup-nav-link" href="glossary.html" target="_blank" rel="noopener" data-i18n="navGlossary">
+          Glossary
+        </a>
         <a id="link-usage" class="popup-nav-link" href="usage.html" target="_blank" rel="noopener" data-i18n="navUsage">
           Usage
         </a>
@@ -51,6 +54,94 @@
         <button id="btn-primary" class="ui-btn ui-btn--primary popup-action-btn" type="button" hidden></button>
         <button id="btn-secondary" class="ui-btn ui-btn--secondary popup-action-btn" type="button" hidden></button>
       </div>
+
+      <section id="popup-glossary" class="popup-glossary" hidden>
+        <div class="popup-glossary-header">
+          <div class="popup-glossary-heading">
+            <span class="popup-glossary-title" data-i18n="popupGlossaryTitle">Page terms</span>
+            <span id="popup-glossary-context" class="popup-glossary-context" hidden></span>
+          </div>
+          <button
+            id="btn-popup-glossary-add"
+            class="popup-glossary-add-btn"
+            type="button"
+            aria-expanded="false"
+            data-i18n="popupGlossaryAdd"
+          >
+            + Add
+          </button>
+        </div>
+
+        <form id="popup-glossary-add-form" class="popup-glossary-form" hidden novalidate>
+          <div class="popup-glossary-form-row">
+            <input
+              id="popup-glossary-source"
+              class="ui-input popup-glossary-input"
+              type="text"
+              autocomplete="off"
+              placeholder="e.g. Turbulent Timeways"
+              data-i18n-placeholder="glossaryFieldSourcePlaceholder"
+              aria-label="Original term"
+              data-i18n-aria-label="glossaryFieldSource"
+            />
+            <input
+              id="popup-glossary-target"
+              class="ui-input popup-glossary-input"
+              type="text"
+              autocomplete="off"
+              placeholder="e.g. 紊乱时间流"
+              data-i18n-placeholder="glossaryFieldTargetPlaceholder"
+              aria-label="Translation"
+              data-i18n-aria-label="glossaryFieldTarget"
+            />
+          </div>
+          <div class="popup-glossary-form-actions">
+            <button
+              id="btn-popup-add-cancel"
+              class="ui-btn ui-btn--ghost popup-mini-btn"
+              type="button"
+              data-i18n="actionCancel"
+            >
+              Cancel
+            </button>
+            <button
+              id="btn-popup-add-save"
+              class="ui-btn ui-btn--primary popup-mini-btn"
+              type="submit"
+              data-i18n="glossaryActionSave"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+
+        <ul id="popup-glossary-list" class="popup-glossary-list"></ul>
+
+        <div id="popup-glossary-dirty" class="popup-glossary-dirty" hidden>
+          <span class="popup-glossary-dirty-text" data-i18n="popupGlossaryUpdated">Glossary updated</span>
+          <button
+            id="btn-popup-glossary-retranslate"
+            class="popup-glossary-retranslate-btn"
+            type="button"
+            data-i18n="popupGlossaryRetranslate"
+          >
+            Re-translate
+          </button>
+        </div>
+
+        <div class="popup-glossary-footer">
+          <a
+            id="link-popup-glossary-manage"
+            class="popup-glossary-manage-link"
+            href="glossary.html"
+            target="_blank"
+            rel="noopener"
+            data-i18n="popupGlossaryManage"
+          >
+            Manage all
+          </a>
+        </div>
+      </section>
 
       <div id="popup-site-cache" class="popup-site-cache" hidden>
         <span id="site-cache-text" class="popup-site-cache-text tabular"></span>

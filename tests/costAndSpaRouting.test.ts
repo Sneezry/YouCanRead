@@ -12,9 +12,13 @@ import {
   partitionBlocksForViewport
 } from "../src/content/pageController.js";
 import {
+  clearSessionCachesForDomain,
   getCachedBriefFromSession,
+  getDomainGlossaryFromSession,
   getOriginGlossaryFromSession,
   getOriginUiCacheFromSession,
+  lookupDomainGlossaryTermFromSession,
+  mergeDomainGlossaryInSession,
   mergeOriginGlossaryInSession,
   mergeOriginUiCacheInSession,
   setCachedBriefInSession
@@ -153,6 +157,39 @@ describe("chrome.storage.session brief, glossary & UI caches", () => {
     const uiCache = await getOriginUiCacheFromSession("https://wiki.example.com::zh-CN::gpt-4.1");
     expect(uiCache["ui::Sign in"]).toBe("登录");
     expect(uiCache["placeholder::Search wiki"]).toBe("搜索百科");
+
+    await mergeDomainGlossaryInSession("world_of_warcraft", "zh-CN", [
+      {
+        source: "Midnight",
+        canonicalName: "World of Warcraft: Midnight",
+        target: "至暗之夜",
+        confidence: "high",
+        verified: true,
+        sourceType: "official",
+        learnedFromDomain: "www.wowhead.com"
+      },
+      {
+        source: "Quel'Thalas",
+        target: "奎尔萨拉斯",
+        confidence: "high",
+        verified: true,
+        sourceType: "wiki",
+        learnedFromDomain: "www.icy-veins.com"
+      }
+    ]);
+    expect(
+      (
+        await lookupDomainGlossaryTermFromSession({
+          domainSlugs: ["world_of_warcraft"],
+          targetLanguage: "zh-CN",
+          term: "Midnight"
+        })
+      )?.target
+    ).toBe("至暗之夜");
+
+    await clearSessionCachesForDomain("www.wowhead.com");
+    const afterDomainClear = await getDomainGlossaryFromSession("world_of_warcraft", "zh-CN");
+    expect(afterDomainClear.map((e) => e.source)).toEqual(["Quel'Thalas"]);
   });
 });
 

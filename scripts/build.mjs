@@ -31,6 +31,7 @@ async function buildWithBun() {
   const bundles = [
     { entry: "src/background/index.ts", name: "background.js", format: "esm" },
     { entry: "src/options/index.ts", name: "options.js", format: "esm" },
+    { entry: "src/glossary/index.ts", name: "glossary.js", format: "esm" },
     { entry: "src/cache/index.ts", name: "cache.js", format: "esm" },
     { entry: "src/usage/index.ts", name: "usage.js", format: "esm" },
     { entry: "src/popup/index.ts", name: "popup.js", format: "esm" },
@@ -86,6 +87,12 @@ async function buildWithEsbuild() {
       ...commonOptions,
       entryPoints: [path.join(rootDir, "src/options/index.ts")],
       outfile: path.join(distDir, "options.js"),
+      format: "esm"
+    },
+    {
+      ...commonOptions,
+      entryPoints: [path.join(rootDir, "src/glossary/index.ts")],
+      outfile: path.join(distDir, "glossary.js"),
       format: "esm"
     },
     {

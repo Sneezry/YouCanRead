@@ -1,3 +1,9 @@
+import {
+  compileTermMatcher,
+  isCachedBlockStaleAtReadTime,
+  isCachedBlockStaleForTerms,
+  type CompiledTermMatcher
+} from "../shared/termMatch.js";
 import type {
   SerializedIdentityCacheEntry,
   TextBlockRole
@@ -961,6 +967,34 @@ class ScopedIdentityBucket {
     }
   }
 
+  pruneMatchingTerms(matchers: CompiledTermMatcher[]): number {
+    if (matchers.length === 0 || this.exactMap.size === 0) return 0;
+    let removed = 0;
+    for (const [exactId, entry] of Array.from(this.exactMap.entries())) {
+      if (isCachedBlockStaleForTerms(entry.source, entry.translated, matchers)) {
+        this.exactMap.delete(exactId);
+        this.removeFromMultiIndex(this.structuralMap, entry.structuralId, exactId);
+        this.removeFromMultiIndex(this.contentMap, entry.contentId, exactId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  pruneStaleForRead(matchers: CompiledTermMatcher[]): number {
+    if (matchers.length === 0 || this.exactMap.size === 0) return 0;
+    let removed = 0;
+    for (const [exactId, entry] of Array.from(this.exactMap.entries())) {
+      if (isCachedBlockStaleAtReadTime(entry.source, entry.translated, matchers, entry.updatedAt)) {
+        this.exactMap.delete(exactId);
+        this.removeFromMultiIndex(this.structuralMap, entry.structuralId, exactId);
+        this.removeFromMultiIndex(this.contentMap, entry.contentId, exactId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   private addToMultiIndex(
     map: Map<string, InternalCacheEntry[]>,
     key: string,
@@ -1490,6 +1524,103 @@ export class TranslationIdentityCache {
     if (originUiMap) this.pendingOriginUiWrites.delete(scope.originUiScopeKey);
 
     return { routeEntries, originUiEntries };
+  }
+
+  pruneMatchingTerms(
+    terms: string[],
+    expectedTargetsByTerm?: Record<string, string | string[]>
+  ): number {
+    const normalizedExpected = new Map<string, string | string[]>();
+    if (expectedTargetsByTerm) {
+      for (const [rawKey, rawVal] of Object.entries(expectedTargetsByTerm)) {
+        const key = rawKey.trim().toLowerCase();
+        if (!key || !rawVal) continue;
+        if (Array.isArray(rawVal)) {
+          const vals = rawVal.map((v) => v?.trim()).filter((v): v is string => Boolean(v));
+          if (vals.length > 0) normalizedExpected.set(key, vals);
+        } else {
+          const val = rawVal.trim();
+          if (val) normalizedExpected.set(key, val);
+        }
+      }
+    }
+    const matchers: CompiledTermMatcher[] = [];
+    const seen = new Set<string>();
+    for (const rawTerm of terms) {
+      const cleaned = rawTerm.trim();
+      if (!cleaned) continue;
+      const lower = cleaned.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      const compiled = compileTermMatcher(cleaned, {
+        expectedTarget: normalizedExpected.get(lower)
+      });
+      if (compiled) matchers.push(compiled);
+    }
+    if (matchers.length === 0) return 0;
+
+    let removed = 0;
+    const bucketMaps = [
+      this.routeBuckets,
+      this.originUiBuckets,
+      this.fallbackRouteBuckets,
+      this.fallbackOriginUiBuckets
+    ];
+    for (const map of bucketMaps) {
+      for (const bucket of map.values()) {
+        removed += bucket.pruneMatchingTerms(matchers);
+      }
+    }
+
+    const pendingMaps = [this.pendingRouteWrites, this.pendingOriginUiWrites];
+    for (const map of pendingMaps) {
+      for (const [scopeKey, entries] of map.entries()) {
+        for (const [exactId, entry] of Array.from(entries.entries())) {
+          if (isCachedBlockStaleForTerms(entry.source, entry.translated, matchers)) {
+            entries.delete(exactId);
+            removed += 1;
+          }
+        }
+        if (entries.size === 0) {
+          map.delete(scopeKey);
+        }
+      }
+    }
+    return removed;
+  }
+
+  pruneStaleForRead(matchers: CompiledTermMatcher[]): number {
+    if (matchers.length === 0) return 0;
+    let removed = 0;
+    const bucketMaps = [
+      this.routeBuckets,
+      this.originUiBuckets,
+      this.fallbackRouteBuckets,
+      this.fallbackOriginUiBuckets
+    ];
+    for (const map of bucketMaps) {
+      for (const bucket of map.values()) {
+        removed += bucket.pruneStaleForRead(matchers);
+      }
+    }
+
+    const pendingMaps = [this.pendingRouteWrites, this.pendingOriginUiWrites];
+    for (const map of pendingMaps) {
+      for (const [scopeKey, entries] of map.entries()) {
+        for (const [exactId, entry] of Array.from(entries.entries())) {
+          if (
+            isCachedBlockStaleAtReadTime(entry.source, entry.translated, matchers, entry.updatedAt)
+          ) {
+            entries.delete(exactId);
+            removed += 1;
+          }
+        }
+        if (entries.size === 0) {
+          map.delete(scopeKey);
+        }
+      }
+    }
+    return removed;
   }
 
   clear(): void {

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "en",
   "name": "__MSG_extName__",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/icon-16.png",
@@ -51,6 +51,9 @@
     "https://models.github.ai/*",
     "https://*.wikipedia.org/*",
     "https://www.wikidata.org/*",
+    "https://mcp.firecrawl.dev/*",
+    "https://mcp.parallel.ai/*",
+    "https://mcp.exa.ai/*",
     "https://html.duckduckgo.com/*"
   ]
 }

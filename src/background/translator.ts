@@ -19,16 +19,45 @@ function formatGlossary(brief: TranslationBrief): string {
   if (!brief.glossary || brief.glossary.length === 0) {
     return "(none)";
   }
-  const sorted = [...brief.glossary].sort((a, b) =>
+  const eligible = brief.glossary.filter(
+    (entry) => !(entry.confidence === "low" && !entry.verified)
+  );
+  if (eligible.length === 0) {
+    return "(none)";
+  }
+  const sorted = [...eligible].sort((a, b) =>
     a.source.toLowerCase().localeCompare(b.source.toLowerCase())
   );
   return sorted
-    .map((entry) =>
-      entry.note
-        ? `- ${entry.source} => ${entry.target} (${entry.note})`
-        : `- ${entry.source} => ${entry.target}`
-    )
+    .map((entry) => {
+      const meta: string[] = [];
+      if (entry.canonicalName && entry.canonicalName.toLowerCase() !== entry.source.toLowerCase()) {
+        meta.push(entry.canonicalName);
+      }
+      if (entry.entityType) meta.push(entry.entityType);
+      if (entry.verified && entry.sourceType && entry.sourceType !== "model") {
+        meta.push(`verified:${entry.sourceType}`);
+      }
+      if (entry.note) meta.push(entry.note);
+      return meta.length > 0
+        ? `- ${entry.source} => ${entry.target} (${meta.join("; ")})`
+        : `- ${entry.source} => ${entry.target}`;
+    })
     .join("\n");
+}
+
+function formatStructuredContextLines(brief: TranslationBrief): string[] {
+  const ctx = brief.pageContext;
+  if (!ctx) return [];
+  const parts: string[] = [];
+  if (ctx.website) parts.push(`Site: ${ctx.website}`);
+  if (ctx.product) parts.push(`Product: ${ctx.product}`);
+  if (ctx.franchise && ctx.franchise.toLowerCase() !== ctx.product?.toLowerCase()) {
+    parts.push(`Franchise: ${ctx.franchise}`);
+  }
+  if (ctx.publisher) parts.push(`Publisher: ${ctx.publisher}`);
+  if (ctx.topic) parts.push(`Topic: ${ctx.topic}`);
+  return parts.length > 0 ? [`Context: ${parts.join(" | ")}`] : [];
 }
 
 export function estimateRoughTokens(text: string): number {
@@ -64,14 +93,16 @@ export function buildTranslationSystemPrompt(
     "",
     "=== Page Context ===",
     `Domain: ${brief.domain}`,
+    ...formatStructuredContextLines(brief),
     `Summary: ${brief.summary}`,
     `Tone: ${brief.tone}`,
     `Style rules:\n${rulesText}`,
     ...(styleDirective ? [styleDirective] : []),
-    `Verified glossary (strictly follow these translations whenever these terms appear):\n${formatGlossary(brief)}`,
+    `Entity glossary (apply each mapping ONLY when the term in context refers to that specific entity/sense—never mechanically replace ordinary word usages of the same spelling):\n${formatGlossary(brief)}`,
+    "If the user payload also includes a `batchGlossary` array of additional verified terms matched in this batch's items, apply those entries with the exact same priority and context-aware rules as the Entity glossary above.",
     "",
     "=== Critical Formatting & Layout Rules ===",
-    "1. Translate naturally using the full page context and neighboring items—never translate word-by-word.",
+    "1. Translate naturally using the full page context and neighboring items—never translate word-by-word. Distinguish domain proper nouns from ordinary words by sentence context; for unfamiliar proper nouns not in the glossary, keep them recognizable rather than inventing misleading literal translations.",
     "2. For items with role='ui' or role='table-cell', keep translations concise so buttons, navigation links, badges, and tables do not overflow.",
     "3. Some items contain inline slot markers like <t0>...</t0><t1>...</t1> representing DOM inline elements (links, bold spans, etc.) and <keep>...</keep> representing immutable code/shortcuts:",
     "   - You MUST preserve EVERY <tN>...</tN> tag with the exact same indices (0..N-1) in ascending order.",
@@ -110,6 +141,17 @@ export async function translateBatch(
   };
   if (payload.precedingContext?.trim()) {
     userPayload.precedingContext = payload.precedingContext.trim().slice(-400);
+  }
+  if (payload.batchGlossary && payload.batchGlossary.length > 0) {
+    userPayload.batchGlossary = payload.batchGlossary.map((g) => ({
+      source: g.source,
+      target: g.target,
+      ...(g.canonicalName && g.canonicalName.toLowerCase() !== g.source.toLowerCase()
+        ? { canonicalName: g.canonicalName }
+        : {}),
+      ...(g.entityType ? { entityType: g.entityType } : {}),
+      ...(g.note ? { note: g.note } : {})
+    }));
   }
 
   const systemPrompt = buildTranslationSystemPrompt(

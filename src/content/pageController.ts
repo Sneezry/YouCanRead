@@ -8,6 +8,11 @@ import {
   type SendRuntimeMessageOptions
 } from "../shared/runtimeMessaging.js";
 import {
+  compileTermMatcher,
+  isCachedBlockStaleAtReadTime,
+  type CompiledTermMatcher
+} from "../shared/termMatch.js";
+import {
   DEFAULT_STYLE_CACHE_BEHAVIOR,
   DEFAULT_TRANSLATION_STYLE,
   getStyleCacheSuffix,
@@ -584,10 +589,12 @@ export class PageTranslationController {
         progress: 8
       });
 
-      const [brief] = await Promise.all([
-        this.acquireBrief(sessionId, targetLanguage, extraction.blocks, reason),
-        this.hydrateIdentityCache(targetLanguage)
-      ]);
+      const brief = await this.acquireBrief(
+        sessionId,
+        targetLanguage,
+        extraction.blocks,
+        reason
+      );
       if (token !== this.runToken) return;
 
       // Sub-frames abort cleanly if the top frame did not provide a shared context
@@ -598,9 +605,15 @@ export class PageTranslationController {
         return;
       }
 
+      // Hydrate persistent L2 identity cache AFTER Stage 2 finishes so any surgical
+      // invalidation triggered by newly auto-learned glossary terms is reflected cleanly.
+      await this.hydrateIdentityCache(targetLanguage);
+      if (token !== this.runToken) return;
+
       this.activeBrief = brief;
       this.activeCacheKey = this.buildCacheKeyForCurrentPage(targetLanguage, brief);
       this.activeIdentityScope = this.computeCurrentIdentityScope(targetLanguage);
+      this.pruneIdentityCacheAgainstBrief(brief);
 
       // Register far-offscreen blocks with IntersectionObserver for lazy translation on scroll
       if (deferred.length > 0) {
@@ -754,13 +767,31 @@ export class PageTranslationController {
     this.restoreAll();
   }
 
-  handleCacheInvalidated(domain?: string): void {
-    if (domain) {
-      const target = normalizeCacheDomain(domain);
+  handleCacheInvalidated(
+    options?:
+      | string
+      | {
+          domain?: string;
+          terms?: string[];
+          expectedTargetsByTerm?: Record<string, string | string[]>;
+          preserveActiveBrief?: boolean;
+        }
+  ): void {
+    const opts = typeof options === "string" ? { domain: options } : (options ?? {});
+    if (opts.domain) {
+      const target = normalizeCacheDomain(opts.domain);
       const current = extractDomainFromUrl(window.location.href);
       if (target && current && target !== current) {
         return;
       }
+    }
+    if (opts.terms && opts.terms.length > 0) {
+      this.identityCache.pruneMatchingTerms(opts.terms, opts.expectedTargetsByTerm);
+      if (!opts.preserveActiveBrief) {
+        this.activeBrief = null;
+        this.activeCacheKey = undefined;
+      }
+      return;
     }
     this.identityCache.clear();
     this.activeBrief = null;
@@ -1164,6 +1195,37 @@ export class PageTranslationController {
     });
   }
 
+  private compileBriefReadTimeMatchers(brief: TranslationBrief | null): CompiledTermMatcher[] {
+    if (!brief || !Array.isArray(brief.glossary) || brief.glossary.length === 0) return [];
+    const matchers: CompiledTermMatcher[] = [];
+    const seen = new Set<string>();
+    const add = (term: string | undefined, expectedTarget: string): void => {
+      const cleaned = term?.trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      const compiled = compileTermMatcher(cleaned, { expectedTarget });
+      if (compiled) matchers.push(compiled);
+    };
+    for (const entry of brief.glossary) {
+      if (!entry?.source || !entry?.target) continue;
+      if (entry.sourceType !== "user" && entry.verified !== true) continue;
+      add(entry.source, entry.target);
+      if (entry.canonicalName && entry.canonicalName.trim().toLowerCase() !== entry.source.trim().toLowerCase()) {
+        add(entry.canonicalName, entry.target);
+      }
+    }
+    return matchers;
+  }
+
+  private pruneIdentityCacheAgainstBrief(brief: TranslationBrief | null): void {
+    const matchers = this.compileBriefReadTimeMatchers(brief);
+    if (matchers.length > 0) {
+      this.identityCache.pruneStaleForRead(matchers);
+    }
+  }
+
   private async ensureActiveBrief(
     sessionId: string,
     targetLanguage: string,
@@ -1195,6 +1257,7 @@ export class PageTranslationController {
         this.activeBrief = brief;
         this.activeCacheKey = this.buildCacheKeyForCurrentPage(targetLanguage, brief);
         this.activeIdentityScope = this.computeCurrentIdentityScope(targetLanguage);
+        this.pruneIdentityCacheAgainstBrief(brief);
         this.lastBriefRecoveryFailureAt = 0;
         return brief;
       } catch (error) {
@@ -1776,10 +1839,15 @@ export class PageTranslationController {
           );
 
           if (contentHits && typeof contentHits === "object") {
+            const briefMatchers = this.compileBriefReadTimeMatchers(brief);
             const remaining: ExtractedTextBlock[] = [];
             for (const block of uniqueBlocks) {
               const translated = contentHits[block.id];
-              if (!translated) {
+              if (
+                !translated ||
+                (briefMatchers.length > 0 &&
+                  isCachedBlockStaleAtReadTime(block.serializedText, translated, briefMatchers))
+              ) {
                 remaining.push(block);
                 continue;
               }

@@ -1,4 +1,10 @@
-import type { PageDigest, TextBlockRole, TranslationUnit } from "../shared/types.js";
+import type {
+  AlternateLocaleLink,
+  PageDigest,
+  PageLinkHint,
+  TextBlockRole,
+  TranslationUnit
+} from "../shared/types.js";
 import {
   hasHiddenComposedAncestor,
   isElementVisuallyHidden,
@@ -634,14 +640,18 @@ export function splitBlockIntoSingleNodeBlocks(
   return singles;
 }
 
-export function extractCandidateTerms(blocks: ExtractedTextBlock[], maxTerms = 30): string[] {
+export function extractCandidateTerms(
+  blocks: ExtractedTextBlock[],
+  maxTerms = 30,
+  title?: string
+): string[] {
   const counts = new Map<string, number>();
 
   // Multi-word Title Case proper noun phrases (e.g. "Hollow Knight", "Blade of Miquella", "Elden Ring")
   const titleCasePhrase =
     /\b[A-Z][a-zA-Z0-9'’-]+(?:\s+(?:of|the|and|in|for|to|de|la|du)\s+[A-Z][a-zA-Z0-9'’-]+|\s+[A-Z][a-zA-Z0-9'’-]+){1,4}\b/g;
-  // Mid-sentence capitalized words (proper nouns / game items / characters)
-  const midSentenceCap = /(?<=[a-z,;:]\s+)[A-Z][a-zA-Z'’-]{2,}\b/g;
+  // Mid-sentence or post-punctuation capitalized words (proper nouns / expansions / game items / characters)
+  const midSentenceCap = /(?<=(?:[a-z,;:]|[—–\-(\["'“‘])\s*)[A-Z][a-zA-Z'’-]{2,}\b/g;
   // Japanese Katakana terms (often loanwords, character/skill/game names)
   const katakanaTerm = /[\u30a0-\u30ffー]{3,}/g;
 
@@ -651,6 +661,29 @@ export function extractCandidateTerms(blocks: ExtractedTextBlock[], maxTerms = 3
     "That",
     "These",
     "Those",
+    "When",
+    "Where",
+    "What",
+    "Which",
+    "While",
+    "With",
+    "From",
+    "Into",
+    "Over",
+    "After",
+    "Before",
+    "About",
+    "More",
+    "Most",
+    "Some",
+    "Many",
+    "Other",
+    "Also",
+    "Here",
+    "There",
+    "They",
+    "Their",
+    "Your",
     "Monday",
     "Tuesday",
     "Wednesday",
@@ -678,44 +711,98 @@ export function extractCandidateTerms(blocks: ExtractedTextBlock[], maxTerms = 3
     "Settings",
     "Privacy",
     "Terms",
-    "Cookie"
+    "Cookie",
+    "News",
+    "Guide",
+    "Guides",
+    "Overview",
+    "Latest",
+    "Read",
+    "Click",
+    "Share",
+    "Comments",
+    "Comment",
+    "Reply",
+    "Next",
+    "Previous",
+    "Back",
+    "View",
+    "All",
+    "New",
+    "Best",
+    "Top",
+    "How",
+    "Why"
   ]);
 
+  const genericTitleSuffix =
+    /\s+(?:Guide|Guides|Overview|Rewards|Walkthrough|Tutorial|Summary|Checklist|Tracker|Calendar|Schedule|Details|Info|Database|Questline|Questlines|Event|Events|News|Preview|Patch|Notes|FAQ|Wiki|Tips|Tricks)$/i;
+
   const bump = (term: string, weight: number) => {
-    const cleaned = term.trim();
+    const cleaned = term.trim().replace(/^['"“‘]+|['"”’]+$/g, "");
     if (cleaned.length < 3 || cleaned.length > 48) return;
     if (stopWords.has(cleaned)) return;
     counts.set(cleaned, (counts.get(cleaned) ?? 0) + weight);
   };
 
+  const bumpWithStem = (term: string, weight: number) => {
+    bump(term, weight);
+    let stem = term.trim();
+    for (let i = 0; i < 2; i++) {
+      const stripped = stem.replace(genericTitleSuffix, "").trim();
+      if (!stripped || stripped === stem) break;
+      stem = stripped;
+      bump(stem, weight);
+    }
+  };
+
   const allCapWords = new Map<string, number>();
+  const prominentCapWords = new Set<string>();
   const singleCapWord = /\b[A-Z][a-zA-Z'’-]{2,}\b/g;
 
-  for (const block of blocks) {
-    const text = block.plainText;
-    const headingBonus = block.role === "heading" ? 2 : 1;
-
+  const scanText = (text: string, weight: number, isProminent: boolean) => {
     for (const match of text.matchAll(titleCasePhrase)) {
-      bump(match[0], 2 * headingBonus);
+      bumpWithStem(match[0], 2 * weight);
     }
     for (const match of text.matchAll(midSentenceCap)) {
-      bump(match[0], headingBonus);
+      const m = match[0];
+      // Non-possessive apostrophe/hyphen proper nouns (e.g. Quel'Thalas, Kael'thas) are strong single-occurrence candidates
+      const isCompoundProperNoun = /['’-][A-Za-z]{2,}/.test(m);
+      bump(m, isCompoundProperNoun ? Math.max(2, weight) : weight);
     }
     for (const match of text.matchAll(katakanaTerm)) {
-      bump(match[0], 2 * headingBonus);
+      bump(match[0], 2 * weight);
     }
     for (const match of text.matchAll(singleCapWord)) {
       const w = match[0];
       if (!stopWords.has(w)) {
         allCapWords.set(w, (allCapWords.get(w) ?? 0) + 1);
+        if (isProminent) prominentCapWords.add(w);
+      }
+    }
+  };
+
+  // Title segments carry high proper-noun signal (e.g. "World of Warcraft: Midnight — Launch Details | Wowhead")
+  if (title && title.trim()) {
+    scanText(title, 2, true);
+    for (const segment of title.split(/\s*(?:\||—|–|:|\s-\s)\s*/)) {
+      const trimmedSeg = segment.trim();
+      if (!trimmedSeg) continue;
+      if (/^[A-Z][a-zA-Z0-9'’-]{2,}(?:\s+[A-Z][a-zA-Z0-9'’-]+){0,3}$/.test(trimmedSeg)) {
+        bumpWithStem(trimmedSeg, 2);
       }
     }
   }
 
-  // Promote single capitalized proper nouns that appear mid-sentence AND repeat elsewhere (e.g. sentence-start)
+  for (const block of blocks) {
+    const isHeading = block.role === "heading";
+    scanText(block.plainText, isHeading ? 2 : 1, isHeading);
+  }
+
+  // Promote single capitalized proper nouns that appear mid-sentence OR in title/headings AND repeat elsewhere
   for (const [word, totalCount] of allCapWords) {
-    if (counts.has(word) && totalCount >= 2) {
-      bump(word, totalCount - 1);
+    if (totalCount >= 2 && (counts.has(word) || prominentCapWords.has(word))) {
+      bump(word, Math.max(2, totalCount));
     }
   }
 
@@ -726,12 +813,438 @@ export function extractCandidateTerms(blocks: ExtractedTextBlock[], maxTerms = 3
     .map(([term]) => term);
 }
 
+const GENERIC_LINK_TEXTS = new Set([
+  "home",
+  "menu",
+  "search",
+  "login",
+  "log in",
+  "sign in",
+  "sign up",
+  "register",
+  "read more",
+  "learn more",
+  "click here",
+  "more",
+  "next",
+  "previous",
+  "prev",
+  "back",
+  "top",
+  "share",
+  "comments",
+  "comment",
+  "reply",
+  "edit",
+  "privacy",
+  "terms",
+  "cookies",
+  "about",
+  "contact",
+  "help",
+  "skip to content"
+]);
+
+const TRACKING_QUERY_PARAMS = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "fbclid",
+  "gclid",
+  "ref",
+  "ref_src",
+  "ref_url"
+]);
+
+function safeQueryAll(root: ParentNode | null | undefined, selector: string): Element[] {
+  if (!root || typeof root.querySelectorAll !== "function") return [];
+  try {
+    return Array.from(root.querySelectorAll(selector));
+  } catch {
+    return [];
+  }
+}
+
+function cleanLinkHref(rawHref: string, baseUrl: string): string | null {
+  const trimmed = rawHref.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    /^javascript:/i.test(trimmed) ||
+    /^mailto:/i.test(trimmed) ||
+    /^tel:/i.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (TRACKING_QUERY_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    parsed.hash = "";
+    const out = parsed.toString();
+    return out.length > 180 ? `${parsed.origin}${parsed.pathname}`.slice(0, 180) : out;
+  } catch {
+    return trimmed.startsWith("/") ? trimmed.slice(0, 160) : null;
+  }
+}
+
+function extractBreadcrumbs(doc: Document): string[] {
+  const selectors = [
+    'nav[aria-label*="breadcrumb" i] a, nav[aria-label*="breadcrumb" i] [aria-current="page"]',
+    '[itemtype*="BreadcrumbList" i] [itemprop="name"]',
+    ".breadcrumb a, .breadcrumbs a, .breadcrumb li, .breadcrumbs li"
+  ];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const sel of selectors) {
+    for (const el of safeQueryAll(doc, sel)) {
+      const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text || text.length > 60) continue;
+      if (/^[>/»›|]+$/.test(text)) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(text);
+      if (out.length >= 8) return out;
+    }
+    if (out.length > 0) break;
+  }
+  return out;
+}
+
+function extractTags(doc: Document): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string) => {
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    if (!cleaned || cleaned.length < 2 || cleaned.length > 48) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(cleaned);
+  };
+
+  const keywords = doc.querySelector?.('meta[name="keywords"]')?.getAttribute("content") ?? "";
+  for (const part of keywords.split(/[,，;]+/)) {
+    add(part);
+    if (out.length >= 12) return out;
+  }
+
+  for (const meta of safeQueryAll(
+    doc,
+    'meta[property="article:section"], meta[property="article:tag"], meta[name="news_keywords"]'
+  )) {
+    const content = meta.getAttribute("content") ?? "";
+    for (const part of content.split(/[,，;]+/)) {
+      add(part);
+      if (out.length >= 12) return out;
+    }
+  }
+
+  for (const el of safeQueryAll(doc, 'a[rel="tag"], .tags a, .tag-list a, [class*="tag"] a')) {
+    const text = (el.textContent ?? "").replace(/^#/, "");
+    add(text);
+    if (out.length >= 12) return out;
+  }
+
+  return out;
+}
+
+function collectJsonLdEntities(node: unknown, out: string[], seen: Set<string>, depth = 0): void {
+  if (depth > 3 || out.length >= 12 || !node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectJsonLdEntities(item, out, seen, depth + 1);
+      if (out.length >= 12) return;
+    }
+    return;
+  }
+
+  const obj = node as Record<string, unknown>;
+  const add = (value: string) => {
+    const cleaned = value.replace(/\s+/g, " ").trim();
+    if (!cleaned || cleaned.length < 2 || cleaned.length > 100) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(cleaned);
+  };
+
+  const rawType = obj["@type"];
+  const typeLabel = Array.isArray(rawType)
+    ? rawType.filter((t) => typeof t === "string").join("/")
+    : typeof rawType === "string"
+      ? rawType
+      : "";
+
+  const name =
+    (typeof obj.name === "string" && obj.name.trim()) ||
+    (typeof obj.headline === "string" && obj.headline.trim()) ||
+    "";
+
+  if (typeLabel && name && typeLabel !== "ListItem") {
+    add(`${typeLabel}: ${name}`);
+  } else if (name && depth > 0) {
+    add(name);
+  }
+
+  for (const field of ["genre", "applicationCategory", "operatingSystem"]) {
+    const v = obj[field];
+    if (typeof v === "string" && v.trim()) add(`${field}: ${v.trim()}`);
+    else if (Array.isArray(v)) {
+      for (const item of v) {
+        if (typeof item === "string" && item.trim()) add(`${field}: ${item.trim()}`);
+      }
+    }
+  }
+
+  for (const nestedKey of ["@graph", "about", "isPartOf", "publisher", "author", "mainEntity", "itemListElement", "item"]) {
+    if (nestedKey in obj) {
+      collectJsonLdEntities(obj[nestedKey], out, seen, depth + 1);
+    }
+  }
+}
+
+function extractStructuredEntities(doc: Document): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const scripts = safeQueryAll(doc, 'script[type="application/ld+json"]');
+  for (const script of scripts.slice(0, 6)) {
+    const raw = (script.textContent ?? "").trim();
+    if (!raw || raw.length > 60_000) continue;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      collectJsonLdEntities(parsed, out, seen, 0);
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function extractAlternateLocales(doc: Document, baseUrl: string): AlternateLocaleLink[] {
+  const out: AlternateLocaleLink[] = [];
+  const seen = new Set<string>();
+
+  const candidates = safeQueryAll(doc, 'link[rel~="alternate"][hreflang][href]');
+  for (const el of candidates) {
+    const hreflang = el.getAttribute("hreflang")?.trim() ?? "";
+    const rawHref = el.getAttribute("href")?.trim() ?? "";
+    const href = cleanLinkHref(rawHref, baseUrl);
+    if (!hreflang || !href) continue;
+    const key = `${hreflang.toLowerCase()}::${href}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ hreflang, href });
+    if (out.length >= 12) return out;
+  }
+
+  // Fallback to explicit <a hreflang="..."> language switcher links if no <link> tags exist
+  if (out.length === 0) {
+    for (const el of safeQueryAll(doc, "a[hreflang][href]")) {
+      const hreflang = el.getAttribute("hreflang")?.trim() ?? "";
+      const rawHref = el.getAttribute("href")?.trim() ?? "";
+      const href = cleanLinkHref(rawHref, baseUrl);
+      if (!hreflang || !href) continue;
+      const key = `${hreflang.toLowerCase()}::${href}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ hreflang, href });
+      if (out.length >= 8) break;
+    }
+  }
+
+  return out;
+}
+
+function extractKeyLinks(blocks: ExtractedTextBlock[], baseUrl: string, maxLinks = 15): PageLinkHint[] {
+  const scored: Array<{ link: PageLinkHint; score: number }> = [];
+  const seen = new Set<string>();
+  const seenContainers = new Set<Element>();
+
+  let currentPageNormalized = "";
+  try {
+    if (baseUrl) {
+      const u = new URL(baseUrl);
+      u.hash = "";
+      currentPageNormalized = u.toString();
+    }
+  } catch {
+    // ignore
+  }
+
+  for (const block of blocks) {
+    if (
+      block.role !== "paragraph" &&
+      block.role !== "heading" &&
+      block.role !== "list-item" &&
+      block.role !== "table-cell" &&
+      block.role !== "caption"
+    ) {
+      continue;
+    }
+    if (seenContainers.has(block.container)) continue;
+    seenContainers.add(block.container);
+
+    const anchors: Element[] = [];
+    if (block.container.tagName === "A" && block.container.hasAttribute?.("href")) {
+      anchors.push(block.container);
+    }
+    anchors.push(...safeQueryAll(block.container, "a[href]"));
+
+    for (const anchor of anchors) {
+      const text = (anchor.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (text.length < 2 || text.length > 72) continue;
+      const lowerText = text.toLowerCase();
+      if (GENERIC_LINK_TEXTS.has(lowerText)) continue;
+      if (/^\d+$/.test(text)) continue;
+
+      const rawHref = anchor.getAttribute("href") ?? "";
+      const href = cleanLinkHref(rawHref, baseUrl);
+      if (!href || href === currentPageNormalized) continue;
+
+      const dedupeKey = `${lowerText}::${href}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      let score = block.role === "heading" ? 3 : 1;
+      if (/^[A-Z]/.test(text) || /\b[A-Z][a-zA-Z'’-]{2,}\b/.test(text)) score += 2;
+      if (/\/(?:expansion|patch|guide|wiki|spell|item|quest|npc|zone|news|docs|blog|tag|category)\b/i.test(href)) {
+        score += 2;
+      }
+      scored.push({ link: { text, href }, score });
+      if (scored.length >= 60) break;
+    }
+    if (scored.length >= 60) break;
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxLinks).map((item) => item.link);
+}
+
+const NAV_GENERIC_LABELS = new Set([
+  ...GENERIC_LINK_TEXTS,
+  "news",
+  "guide",
+  "guides",
+  "database",
+  "tools",
+  "tool",
+  "forums",
+  "forum",
+  "community",
+  "shop",
+  "store",
+  "support",
+  "premium",
+  "account",
+  "profile",
+  "settings",
+  "docs",
+  "documentation",
+  "blog",
+  "careers",
+  "pricing",
+  "download",
+  "downloads",
+  "all",
+  "featured",
+  "latest",
+  "overview",
+  "feedback",
+  "contribute",
+  "discord",
+  "twitter",
+  "youtube",
+  "reddit",
+  "twitch",
+  "facebook",
+  "instagram",
+  "patreon",
+  "status",
+  "changelog",
+  "faq",
+  "blue tracker",
+  "search",
+  "notifications",
+  "subscribe"
+]);
+
+function extractNavLinks(doc: Document, baseUrl: string, maxLinks = 16): PageLinkHint[] {
+  const scored: Array<{ link: PageLinkHint; score: number }> = [];
+  const seen = new Set<string>();
+  const seenTexts = new Set<string>();
+
+  let baseHost = "";
+  try {
+    baseHost = baseUrl ? new URL(baseUrl).hostname.toLowerCase() : "";
+  } catch {
+    // ignore
+  }
+
+  const anchors = safeQueryAll(
+    doc,
+    'header a[href], nav a[href], [role="banner"] a[href], [role="tablist"] a[href], [role="navigation"] a[href]'
+  );
+
+  for (const anchor of anchors) {
+    if (anchor.closest?.('nav[aria-label*="breadcrumb" i], .breadcrumb, .breadcrumbs')) continue;
+    if (anchor.getAttribute?.("hidden") !== null) continue;
+    if (isElementVisuallyHidden(anchor, { treatZeroOpacityAsHidden: false })) continue;
+
+    const text = (anchor.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text.length < 2 || text.length > 32) continue;
+    const lowerText = text.toLowerCase();
+    if (NAV_GENERIC_LABELS.has(lowerText)) continue;
+    if (/^\d+(?:\.\d+)*$/.test(text)) continue;
+
+    const wordCount = text.split(/\s+/).length;
+    if (wordCount > 3) continue;
+
+    const looksLikeProperLabel =
+      /^[A-Z]/.test(text) || /[\u30a0-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(text);
+    if (!looksLikeProperLabel) continue;
+
+    const rawHref = anchor.getAttribute("href") ?? "";
+    const href = cleanLinkHref(rawHref, baseUrl);
+    if (!href) continue;
+
+    const dedupeKey = `${lowerText}::${href}`;
+    if (seen.has(dedupeKey) || seenTexts.has(lowerText)) continue;
+    seen.add(dedupeKey);
+    seenTexts.add(lowerText);
+
+    let score = wordCount <= 2 ? 3 : 1;
+    try {
+      const parsed = new URL(href);
+      const pathDepth = parsed.pathname.split("/").filter(Boolean).length;
+      if (baseHost && parsed.hostname.toLowerCase() === baseHost) score += 2;
+      if (pathDepth >= 1 && pathDepth <= 2) score += 2;
+    } catch {
+      // ignore
+    }
+
+    scored.push({ link: { text, href }, score });
+    if (scored.length >= 40) break;
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxLinks).map((item) => item.link);
+}
+
 export function extractPageDigest(
   doc: Document,
   blocks: ExtractedTextBlock[]
 ): PageDigest {
   const getMeta = (selector: string): string =>
-    doc.querySelector(selector)?.getAttribute("content")?.trim() ?? "";
+    doc.querySelector?.(selector)?.getAttribute("content")?.trim() ?? "";
 
   const headings: string[] = [];
   const sampleParts: string[] = [];
@@ -762,15 +1275,30 @@ export function extractPageDigest(
     }
   }
 
+  const url = doc.location?.href || "";
+  const title = doc.title?.trim() || getMeta('meta[property="og:title"]');
+  const breadcrumbs = extractBreadcrumbs(doc);
+  const tags = extractTags(doc);
+  const structuredEntities = extractStructuredEntities(doc);
+  const alternateLocales = extractAlternateLocales(doc, url);
+  const keyLinks = extractKeyLinks(blocks, url);
+  const navLinks = extractNavLinks(doc, url);
+
   return {
-    url: doc.location?.href || "",
-    title: doc.title?.trim() || getMeta('meta[property="og:title"]'),
+    url,
+    title,
     lang: doc.documentElement?.lang?.trim() || "",
     siteName: getMeta('meta[property="og:site_name"]'),
     description:
       getMeta('meta[name="description"]') || getMeta('meta[property="og:description"]'),
     headings,
     sampleText: sampleParts.join("\n").slice(0, 3600),
-    candidateTerms: extractCandidateTerms(blocks)
+    candidateTerms: extractCandidateTerms(blocks, 30, title),
+    ...(breadcrumbs.length > 0 ? { breadcrumbs } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(keyLinks.length > 0 ? { keyLinks } : {}),
+    ...(navLinks.length > 0 ? { navLinks } : {}),
+    ...(alternateLocales.length > 0 ? { alternateLocales } : {}),
+    ...(structuredEntities.length > 0 ? { structuredEntities } : {})
   };
 }
