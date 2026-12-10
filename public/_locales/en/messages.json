@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "Settings"
   },
+  "navGlossary": {
+    "message": "Glossary"
+  },
   "navCache": {
     "message": "Site cache"
   },
@@ -1013,5 +1016,513 @@
   },
   "errorInvalidTranslationJson": {
     "message": "Model returned invalid JSON translation output"
+  },
+  "glossaryPageTitle": {
+    "message": "Glossary · YouCanRead"
+  },
+  "glossaryHeading": {
+    "message": "Glossary"
+  },
+  "glossaryActionAdd": {
+    "message": "Add term"
+  },
+  "glossaryLoadingAria": {
+    "message": "Loading glossary"
+  },
+  "glossaryEmptyTitle": {
+    "message": "No glossary terms yet"
+  },
+  "glossaryEmptyDesc": {
+    "message": "Verified terms are saved here automatically as you translate, or you can add your own."
+  },
+  "glossaryContextEmptyTitle": {
+    "message": "No terms in this context"
+  },
+  "glossaryContextEmptyDesc": {
+    "message": "Add a term to this context or move terms from another one."
+  },
+  "glossaryContextsAria": {
+    "message": "Contexts"
+  },
+  "glossarySidebarSearchPlaceholder": {
+    "message": "Filter contexts…"
+  },
+  "glossarySidebarSearchAria": {
+    "message": "Filter contexts"
+  },
+  "glossarySidebarContextsHeading": {
+    "message": "Contexts"
+  },
+  "glossarySidebarEmpty": {
+    "message": "No matching contexts"
+  },
+  "glossarySidebarShowMore": {
+    "message": "Show more ($COUNT$ left)",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossarySidebarSummary": {
+    "message": "$TOTAL$ terms · $MANUAL$ manual",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "1,240"
+      },
+      "manual": {
+        "content": "$2",
+        "example": "42"
+      }
+    }
+  },
+  "glossaryContextPickerAria": {
+    "message": "Switch context"
+  },
+  "glossaryContextAll": {
+    "message": "All terms"
+  },
+  "glossaryContextAliases": {
+    "message": "Aliases: $ALIASES$",
+    "placeholders": {
+      "aliases": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryContextRename": {
+    "message": "Rename"
+  },
+  "glossaryContextMerge": {
+    "message": "Merge…"
+  },
+  "glossaryContextDelete": {
+    "message": "Delete context"
+  },
+  "glossaryAddTitle": {
+    "message": "Add term"
+  },
+  "glossaryEditTitle": {
+    "message": "Edit term"
+  },
+  "glossaryFieldSource": {
+    "message": "Term"
+  },
+  "glossaryFieldSourcePlaceholder": {
+    "message": "e.g. Turbulent Timeways"
+  },
+  "glossaryFieldTarget": {
+    "message": "Translation"
+  },
+  "glossaryFieldTargetPlaceholder": {
+    "message": "e.g. 紊乱时间流"
+  },
+  "glossaryFieldContext": {
+    "message": "Context"
+  },
+  "glossaryFieldContextPlaceholder": {
+    "message": "e.g. World of Warcraft"
+  },
+  "glossaryFieldLanguage": {
+    "message": "Target language"
+  },
+  "glossaryFieldNote": {
+    "message": "Note (optional)"
+  },
+  "glossaryFieldNotePlaceholder": {
+    "message": "Disambiguation or usage note"
+  },
+  "glossaryActionSave": {
+    "message": "Save"
+  },
+  "glossaryActionEdit": {
+    "message": "Edit"
+  },
+  "glossaryActionDelete": {
+    "message": "Delete"
+  },
+  "glossaryActionEditAria": {
+    "message": "Edit \"$TERM$\"",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryActionDeleteAria": {
+    "message": "Delete \"$TERM$\"",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryInlineEditAria": {
+    "message": "Edit translation for \"$TERM$\"",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossarySearchPlaceholder": {
+    "message": "Search term, translation, or note…"
+  },
+  "glossarySearchAria": {
+    "message": "Search terms"
+  },
+  "glossaryFilterLangAria": {
+    "message": "Filter by target language"
+  },
+  "glossaryFilterAllLangs": {
+    "message": "All languages"
+  },
+  "glossaryFilterOriginAria": {
+    "message": "Filter by source"
+  },
+  "glossaryFilterAllOrigins": {
+    "message": "All"
+  },
+  "glossaryOriginManual": {
+    "message": "Manual"
+  },
+  "glossaryOriginAuto": {
+    "message": "Auto"
+  },
+  "glossaryOriginPack": {
+    "message": "Pack"
+  },
+  "glossaryFilteredEmpty": {
+    "message": "No matching terms"
+  },
+  "glossaryClearFilters": {
+    "message": "Clear filters"
+  },
+  "glossaryTableAria": {
+    "message": "Glossary terms"
+  },
+  "glossarySelectAllAria": {
+    "message": "Select all terms on this page"
+  },
+  "glossarySelectRowAria": {
+    "message": "Select $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryColTerm": {
+    "message": "Term"
+  },
+  "glossaryColTarget": {
+    "message": "Translation"
+  },
+  "glossaryColContext": {
+    "message": "Context"
+  },
+  "glossaryColSource": {
+    "message": "Source"
+  },
+  "glossaryColActions": {
+    "message": "Actions"
+  },
+  "glossaryClickToEditTitle": {
+    "message": "Click to edit translation"
+  },
+  "glossaryPaginationAria": {
+    "message": "Glossary pagination"
+  },
+  "glossaryPaginationRange": {
+    "message": "$START$–$END$ of $TOTAL$",
+    "placeholders": {
+      "start": {
+        "content": "$1",
+        "example": "1"
+      },
+      "end": {
+        "content": "$2",
+        "example": "25"
+      },
+      "total": {
+        "content": "$3",
+        "example": "1,240"
+      }
+    }
+  },
+  "glossaryPaginationEmpty": {
+    "message": "0 terms"
+  },
+  "glossaryPaginationPerPageAria": {
+    "message": "Rows per page"
+  },
+  "glossaryPaginationPerPageOption": {
+    "message": "$COUNT$ / page",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25"
+      }
+    }
+  },
+  "glossaryPaginationFirstAria": {
+    "message": "First page"
+  },
+  "glossaryPaginationPrevAria": {
+    "message": "Previous page"
+  },
+  "glossaryPaginationNextAria": {
+    "message": "Next page"
+  },
+  "glossaryPaginationLastAria": {
+    "message": "Last page"
+  },
+  "glossaryPaginationPageAria": {
+    "message": "Current page"
+  },
+  "glossaryPaginationOfPages": {
+    "message": "/ $TOTAL$",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "glossaryBulkSelected": {
+    "message": "$COUNT$ selected",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryBulkMove": {
+    "message": "Move to context…"
+  },
+  "glossaryBulkDelete": {
+    "message": "Delete selected"
+  },
+  "glossaryBulkClearSelection": {
+    "message": "Deselect"
+  },
+  "glossaryRenameDialogTitle": {
+    "message": "Rename context"
+  },
+  "glossaryRenameDialogDesc": {
+    "message": "Previous names remain as aliases so automatic page matching keeps working."
+  },
+  "glossaryRenameInputLabel": {
+    "message": "Context name"
+  },
+  "glossaryMergeDialogTitle": {
+    "message": "Merge context"
+  },
+  "glossaryMergeDialogDesc": {
+    "message": "Move all terms and aliases from \"$SOURCE$\" into another context. Manual terms always take precedence.",
+    "placeholders": {
+      "source": {
+        "content": "$1",
+        "example": "WoW"
+      }
+    }
+  },
+  "glossaryMergeTargetLabel": {
+    "message": "Merge into"
+  },
+  "glossaryMergeConfirm": {
+    "message": "Merge"
+  },
+  "glossaryMoveDialogTitle": {
+    "message": "Move $COUNT$ terms",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "glossaryMoveDialogDesc": {
+    "message": "Choose an existing context or enter a new context name."
+  },
+  "glossaryMoveConfirm": {
+    "message": "Move"
+  },
+  "glossaryDeleteTermTitle": {
+    "message": "Delete \"$TERM$\"?",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryDeleteTermDesc": {
+    "message": "Removes this term from your local glossary. Auto-search will not re-add it unless you add it manually."
+  },
+  "glossaryDeleteTermConfirm": {
+    "message": "Delete term"
+  },
+  "glossaryDeleteBulkTitle": {
+    "message": "Delete $COUNT$ selected terms?",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteBulkDesc": {
+    "message": "Removes all selected terms from your local glossary and prevents auto-search from re-adding them."
+  },
+  "glossaryDeleteBulkConfirm": {
+    "message": "Delete $COUNT$ terms",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteContextTitle": {
+    "message": "Delete context \"$CONTEXT$\"?",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryDeleteContextDesc": {
+    "message": "Permanently deletes this context and all $COUNT$ terms inside it.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossaryDeleteContextConfirm": {
+    "message": "Delete context"
+  },
+  "glossaryStatusSaved": {
+    "message": "Saved \"$TERM$\"",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedOne": {
+    "message": "Deleted \"$TERM$\"",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedMany": {
+    "message": "Deleted $COUNT$ terms",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryStatusMoved": {
+    "message": "Moved $COUNT$ terms to $CONTEXT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      },
+      "context": {
+        "content": "$2",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusRenamed": {
+    "message": "Renamed context to $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusMerged": {
+    "message": "Merged into $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusContextDeleted": {
+    "message": "Deleted context \"$CONTEXT$\"",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryValidationRequired": {
+    "message": "Enter both the original term and its translation."
+  },
+  "popupGlossaryTitle": {
+    "message": "Page terms"
+  },
+  "popupGlossaryAdd": {
+    "message": "+ Add"
+  },
+  "popupGlossaryManage": {
+    "message": "Manage all"
+  },
+  "popupGlossaryMoreCount": {
+    "message": "+$COUNT$ more in Glossary",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "popupGlossaryUpdated": {
+    "message": "Glossary updated"
+  },
+  "popupGlossaryRetranslate": {
+    "message": "Re-translate"
+  },
+  "popupGlossaryEditAria": {
+    "message": "Edit $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "popupGlossaryDeleteAria": {
+    "message": "Delete $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
   }
 }

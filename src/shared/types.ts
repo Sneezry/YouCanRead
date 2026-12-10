@@ -45,6 +45,16 @@ export interface ExtensionSettings {
   cacheMaxSizeMb: number;
 }
 
+export interface PageLinkHint {
+  text: string;
+  href: string;
+}
+
+export interface AlternateLocaleLink {
+  hreflang: string;
+  href: string;
+}
+
 export interface PageDigest {
   url: string;
   title: string;
@@ -54,16 +64,234 @@ export interface PageDigest {
   headings: string[];
   sampleText: string;
   candidateTerms: string[];
+  breadcrumbs?: string[];
+  tags?: string[];
+  keyLinks?: PageLinkHint[];
+  navLinks?: PageLinkHint[];
+  alternateLocales?: AlternateLocaleLink[];
+  structuredEntities?: string[];
 }
+
+export interface PageContextInfo {
+  website?: string;
+  contentType?: string;
+  domain?: string;
+  franchise?: string;
+  product?: string;
+  publisher?: string;
+  topic?: string;
+  officialSites?: string[];
+}
+
+export type GlossaryConfidence = "high" | "medium" | "low";
+
+export type GlossarySourceType = "user" | "official" | "wiki" | "community" | "model";
+
+export type GlossaryOriginLayer = "user" | "pack" | "auto";
+
+/**
+ * Coarse real-world category hook reserved for future broad-category community packs
+ * (e.g. GitHub Release packs split by major domain while chunked internally by context).
+ */
+export type GlossaryBroadCategory =
+  | "games"
+  | "software"
+  | "science"
+  | "medicine"
+  | "finance"
+  | "legal"
+  | "media"
+  | "general";
 
 export interface GlossaryEntry {
   source: string;
   target: string;
   note?: string;
+  canonicalName?: string;
+  entityType?: string;
+  domain?: string;
+  confidence?: GlossaryConfidence;
+  verified?: boolean;
+  sourceType?: GlossarySourceType;
+  sourceUrl?: string;
+  learnedFromDomain?: string;
+}
+
+export interface GlossaryContext {
+  id: string;
+  displayName: string;
+  canonicalName?: string;
+  aliases: string[];
+  broadCategory?: GlossaryBroadCategory;
+  wikidataId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredGlossaryEntry {
+  id: string;
+  targetLanguage: string;
+  contextId: string;
+  source: string;
+  normSource: string;
+  target: string;
+  canonicalName?: string;
+  normCanonical?: string;
+  entityType?: string;
+  note?: string;
+  originLayer: GlossaryOriginLayer;
+  sourceType: GlossarySourceType;
+  verified: boolean;
+  confidence?: GlossaryConfidence;
+  sourceUrl?: string;
+  /** Local-only provenance; stripped from any future share/patch export. */
+  learnedFromDomain?: string;
+  /** Reserved hooks for future community pack / incremental chunk sync. */
+  packId?: string;
+  chunkHash?: string;
+  wikidataId?: string;
+  /** Tombstone preventing auto-learned or pack ingestion from resurrecting user-deleted terms. */
+  deleted?: boolean;
+  deletedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Reserved metadata table schema for future imported / subscribed community packs. */
+export interface GlossaryPackRecord {
+  id: string;
+  name: string;
+  broadCategory?: GlossaryBroadCategory;
+  targetLanguage: string;
+  version: string;
+  mode: "local-import" | "subscribed";
+  sourceUrl?: string;
+  etag?: string;
+  chunkHashes?: Record<string, string>;
+  enabled: boolean;
+  updatedAt: number;
+}
+
+/** Open schema hook for future partial/incremental context export & patch sharing. */
+export interface GlossaryPatchDocument {
+  schemaVersion: 1;
+  targetLanguage: string;
+  context: {
+    id: string;
+    displayName: string;
+    canonicalName?: string;
+    aliases: string[];
+    broadCategory?: GlossaryBroadCategory;
+    wikidataId?: string;
+  };
+  entries: Array<{
+    source: string;
+    target: string;
+    canonicalName?: string;
+    entityType?: string;
+    note?: string;
+    sourceType: GlossarySourceType;
+    sourceUrl?: string;
+    wikidataId?: string;
+  }>;
+}
+
+export interface GlossaryContextSummary extends GlossaryContext {
+  termCount: number;
+  userTermCount: number;
+  autoTermCount: number;
+  packTermCount: number;
+  languages: string[];
+  lastUpdatedAt: number;
+}
+
+export interface GlossaryStats {
+  totalTerms: number;
+  contextCount: number;
+  userTerms: number;
+  autoTerms: number;
+  packTerms: number;
+  languages: string[];
+}
+
+export interface GlossarySnapshot {
+  contexts: GlossaryContextSummary[];
+  entries: StoredGlossaryEntry[];
+  stats: GlossaryStats;
+}
+
+export type GlossarySortBy = "updated" | "source" | "target" | "context";
+export type GlossarySortDir = "asc" | "desc";
+
+export interface GlossaryOverview {
+  contexts: GlossaryContextSummary[];
+  stats: GlossaryStats;
+}
+
+export interface GlossaryTermsQuery {
+  contextId?: string;
+  targetLanguage?: string;
+  origin?: "" | GlossaryOriginLayer;
+  search?: string;
+  sortBy?: GlossarySortBy;
+  sortDir?: GlossarySortDir;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface GlossaryTermsPage {
+  items: StoredGlossaryEntry[];
+  totalMatching: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  contextNames: Record<string, string>;
+}
+
+export interface UpsertGlossaryTermInput {
+  previousId?: string;
+  targetLanguage: string;
+  contextId?: string;
+  contextName?: string;
+  source: string;
+  target: string;
+  canonicalName?: string;
+  entityType?: string;
+  note?: string;
+  sourceUrl?: string;
+  learnedFromDomain?: string;
+  broadCategory?: GlossaryBroadCategory;
+}
+
+export interface TabGlossaryTermItem {
+  id?: string;
+  contextId: string;
+  contextDisplayName: string;
+  source: string;
+  target: string;
+  originLayer: GlossaryOriginLayer;
+  sourceType?: GlossarySourceType;
+  verified?: boolean;
+  sourceUrl?: string;
+  note?: string;
+  canonicalName?: string;
+}
+
+export interface TabGlossaryContext {
+  tabId: number;
+  url: string;
+  domain: string;
+  targetLanguage: string;
+  contextId: string;
+  contextDisplayName: string;
+  matchedContextIds?: string[];
+  terms: TabGlossaryTermItem[];
+  updatedAt: number;
 }
 
 export interface TranslationBrief {
   domain: string;
+  pageContext?: PageContextInfo;
   summary: string;
   tone: string;
   styleRules: string[];
@@ -253,6 +481,12 @@ export interface BatchTranslatePayload {
   targetLanguage: string;
   translationStyle?: TranslationStyle;
   brief: TranslationBrief;
+  /**
+   * Supplemental verified local glossary entries matched against this batch's actual text
+   * (e.g. terms appearing below the fold, in sidebars, or omitted from Stage 2's top-of-page digest).
+   * Passed via the user message so the shared system prompt stays byte-stable for KV caching.
+   */
+  batchGlossary?: GlossaryEntry[];
   pageUrl?: string;
   pageTitle?: string;
   precedingContext?: string;
@@ -370,7 +604,45 @@ export type BackgroundRequest =
       tabId: number;
     }
   | { type: "GET_TOKEN_USAGE" }
-  | { type: "CLEAR_TOKEN_USAGE" };
+  | { type: "CLEAR_TOKEN_USAGE" }
+  | { type: "GET_GLOSSARY_SNAPSHOT"; targetLanguage?: string; contextId?: string }
+  | { type: "GET_GLOSSARY_OVERVIEW" }
+  | { type: "QUERY_GLOSSARY_TERMS"; query: GlossaryTermsQuery }
+  | {
+      type: "UPSERT_GLOSSARY_TERM";
+      entry: UpsertGlossaryTermInput;
+      invalidateDomain?: string;
+    }
+  | {
+      type: "DELETE_GLOSSARY_TERMS";
+      ids: string[];
+      invalidateDomain?: string;
+    }
+  | {
+      type: "MOVE_GLOSSARY_TERMS";
+      ids: string[];
+      targetContextId?: string;
+      targetContextName?: string;
+    }
+  | {
+      type: "RENAME_GLOSSARY_CONTEXT";
+      contextId: string;
+      displayName: string;
+      aliases?: string[];
+    }
+  | {
+      type: "MERGE_GLOSSARY_CONTEXTS";
+      sourceContextId: string;
+      targetContextId: string;
+    }
+  | {
+      type: "DELETE_GLOSSARY_CONTEXT";
+      contextId: string;
+    }
+  | {
+      type: "GET_TAB_GLOSSARY_CONTEXT";
+      tabId: number;
+    };
 
 export type TabProgressStatus = "idle" | "progress" | "done" | "warning" | "error" | "info";
 
@@ -412,6 +684,9 @@ export type ContentMessage =
   | {
       type: "CACHE_INVALIDATED";
       domain?: string;
+      terms?: string[];
+      expectedTargetsByTerm?: Record<string, string | string[]>;
+      preserveActiveBrief?: boolean;
     }
   | {
       type: "CONTEXT_PROGRESS";

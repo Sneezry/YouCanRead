@@ -1,3 +1,12 @@
+import {
+  getGlossaryStore,
+  humanizeContextSlug,
+  inferBroadCategoryFromProvider,
+  normalizeGlossaryContextId,
+  normalizeGlossaryTermKey,
+  TAB_GLOSSARY_STORAGE_KEY,
+  toGlossaryEntry
+} from "../shared/glossaryStore.js";
 import { t } from "../shared/i18n.js";
 import {
   getTargetLanguage,
@@ -5,11 +14,21 @@ import {
 } from "../shared/languages.js";
 import {
   getPersistentCache,
+  isVerifiedGlossaryEntry,
+  MAX_ORIGIN_GLOSSARY_TERMS,
+  mergeGlossaryEntries,
   normalizeCacheMaxSizeMb,
+  scoreGlossaryAuthority,
   SLIDING_REFRESH_MIN_INTERVAL_MS
 } from "../shared/persistentCache.js";
 import { contextStageToProgress } from "../shared/progress.js";
 import { KEEPALIVE_PORT_NAME } from "../shared/runtimeMessaging.js";
+import {
+  compileTermMatcher,
+  findStaleReadTimeMatchers,
+  stripInlineSlotTags,
+  type CompiledTermMatcher
+} from "../shared/termMatch.js";
 import {
   clearAllSessionTranslationCaches,
   clearSessionCachesForDomain,
@@ -24,6 +43,7 @@ import {
   getOriginUiIdentityCacheFromSession,
   getRouteIdentityCacheFromSession,
   getSettings,
+  lookupDomainGlossaryTermFromSession,
   mergeOriginGlossaryInSession,
   mergeOriginUiCacheInSession,
   mergeOriginUiIdentityCacheInSession,
@@ -49,8 +69,12 @@ import type {
   BackgroundRequest,
   BackgroundResponse,
   ContentMessage,
+  GlossaryEntry,
   ModelOption,
   PageDigest,
+  SerializedIdentityCacheEntry,
+  TabGlossaryContext,
+  TabGlossaryTermItem,
   TranslationBrief,
   TranslationStyle,
   TriggerTranslationMode
@@ -63,6 +87,12 @@ import {
   normalizeCacheDomain
 } from "../shared/urlRoute.js";
 import { analyzePageContext } from "./contextAnalyzer.js";
+import {
+  deriveSemanticDomainSlugs,
+  isMeaningfulDomainSlug,
+  normalizeDomainSlug,
+  resolveDomainHints
+} from "./domainProviders.js";
 import {
   CONTEXT_MENU_ID,
   ContextMenuController,
@@ -97,6 +127,7 @@ interface SessionPageMeta {
   url: string;
   title: string;
   targetLanguage: string;
+  matchedContextIds?: string[];
 }
 
 const sessionControllers = new Map<string, AbortController>();
@@ -104,10 +135,534 @@ const tabSessionIds = new Map<number, Set<string>>();
 const sessionBriefDeferreds = new Map<string, BriefDeferred>();
 const sessionPageMeta = new Map<string, SessionPageMeta>();
 const briefUrlCache = new Map<string, CachedBriefEntry>();
+const tabGlossaryContexts = new Map<number, TabGlossaryContext>();
+const MAX_TAB_GLOSSARY_CONTEXTS = 40;
 
 let activeLoginAbort: AbortController | null = null;
 let activeSwTasks = 0;
 let swKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
+let glossaryMigrationPromise: Promise<void> | null = null;
+
+function ensureGlossaryReady(): Promise<void> {
+  if (!glossaryMigrationPromise) {
+    glossaryMigrationPromise = (async () => {
+      try {
+        const persistent = getPersistentCache();
+        const store = getGlossaryStore();
+        const legacy = await persistent.exportAllDomainGlossaries();
+        await store.migrateLegacyDomainGlossaries(legacy);
+        const removed = await store.reconcilePersistentCacheOnce((params) =>
+          persistent.invalidateEntriesMatchingTerms({
+            ...params,
+            throwOnError: true
+          })
+        );
+        if (removed > 0) {
+          briefUrlCache.clear();
+          void broadcastCacheInvalidated();
+        }
+      } catch {
+        // Non-fatal: reset promise so a transient failure retries on the next request
+        glossaryMigrationPromise = null;
+      }
+    })();
+  }
+  return glossaryMigrationPromise;
+}
+
+async function persistTabGlossaryContext(context: TabGlossaryContext): Promise<void> {
+  tabGlossaryContexts.delete(context.tabId);
+  tabGlossaryContexts.set(context.tabId, context);
+  while (tabGlossaryContexts.size > MAX_TAB_GLOSSARY_CONTEXTS) {
+    const oldestKey = tabGlossaryContexts.keys().next().value;
+    if (typeof oldestKey !== "number") break;
+    tabGlossaryContexts.delete(oldestKey);
+  }
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.session?.get && chrome.storage?.session?.set) {
+      const existing = await chrome.storage.session.get(TAB_GLOSSARY_STORAGE_KEY);
+      const map: Record<string, TabGlossaryContext> =
+        existing[TAB_GLOSSARY_STORAGE_KEY] && typeof existing[TAB_GLOSSARY_STORAGE_KEY] === "object"
+          ? { ...(existing[TAB_GLOSSARY_STORAGE_KEY] as Record<string, TabGlossaryContext>) }
+          : {};
+      map[String(context.tabId)] = context;
+      const keys = Object.keys(map);
+      if (keys.length > MAX_TAB_GLOSSARY_CONTEXTS) {
+        keys
+          .sort((a, b) => (map[a]?.updatedAt ?? 0) - (map[b]?.updatedAt ?? 0))
+          .slice(0, keys.length - MAX_TAB_GLOSSARY_CONTEXTS)
+          .forEach((k) => delete map[k]);
+      }
+      await chrome.storage.session.set({ [TAB_GLOSSARY_STORAGE_KEY]: map });
+    }
+  } catch {
+    // Non-fatal session storage error
+  }
+}
+
+async function clearTabGlossaryContext(tabId: number): Promise<void> {
+  tabGlossaryContexts.delete(tabId);
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.session?.get && chrome.storage?.session?.set) {
+      const existing = await chrome.storage.session.get(TAB_GLOSSARY_STORAGE_KEY);
+      const map = existing[TAB_GLOSSARY_STORAGE_KEY] as Record<string, TabGlossaryContext> | undefined;
+      if (map && typeof map === "object" && String(tabId) in map) {
+        const next = { ...map };
+        delete next[String(tabId)];
+        await chrome.storage.session.set({ [TAB_GLOSSARY_STORAGE_KEY]: next });
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function loadTabGlossaryContextRaw(tabId: number): Promise<TabGlossaryContext | null> {
+  const mem = tabGlossaryContexts.get(tabId);
+  if (mem) return mem;
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.session?.get) {
+      const existing = await chrome.storage.session.get(TAB_GLOSSARY_STORAGE_KEY);
+      const map = existing[TAB_GLOSSARY_STORAGE_KEY] as Record<string, TabGlossaryContext> | undefined;
+      const found = map?.[String(tabId)];
+      if (found) {
+        tabGlossaryContexts.set(tabId, found);
+        return found;
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+  return null;
+}
+
+function buildPageSignalText(digest: PageDigest): string {
+  return [
+    digest.url,
+    digest.title,
+    digest.description,
+    digest.siteName,
+    ...(digest.breadcrumbs ?? []),
+    ...(digest.tags ?? []),
+    ...(digest.structuredEntities ?? []),
+    ...digest.headings,
+    ...(digest.keyLinks ?? []).map((l) => l.text),
+    ...(digest.navLinks ?? []).map((l) => l.text),
+    ...digest.candidateTerms,
+    digest.sampleText
+  ]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .join(" ");
+}
+
+function resolveAutoEntryContextTarget(
+  entry: GlossaryEntry,
+  primaryMeta: {
+    contextId: string;
+    displayName: string;
+    canonicalName: string;
+    aliases: string[];
+  }
+): {
+  contextId: string;
+  displayName: string;
+  canonicalName: string;
+  aliases: string[];
+} {
+  const entryRealName = pickMeaningfulRealWorldName([entry.domain]);
+  if (!entryRealName) {
+    return primaryMeta;
+  }
+  const entryCtxId = normalizeGlossaryContextId(entryRealName);
+  if (!entryCtxId || entryCtxId === primaryMeta.contextId) {
+    return primaryMeta;
+  }
+
+  // Consolidate sub-contexts (e.g. "World of Warcraft: Timewalking" -> "World of Warcraft")
+  // into the page's primary context when the primary context is meaningful.
+  const primaryMeaningful =
+    primaryMeta.contextId.length >= 4 && isMeaningfulDomainSlug(primaryMeta.contextId);
+  if (primaryMeaningful) {
+    if (
+      entryCtxId.startsWith(`${primaryMeta.contextId}_`) ||
+      primaryMeta.contextId.startsWith(`${entryCtxId}_`)
+    ) {
+      return primaryMeta;
+    }
+    const primaryNames = [
+      primaryMeta.displayName,
+      primaryMeta.canonicalName,
+      ...primaryMeta.aliases
+    ].filter((n): n is string => Boolean(n && n.trim()));
+    const entryLower = entryRealName.toLowerCase();
+    for (const name of primaryNames) {
+      const nameSlug = normalizeGlossaryContextId(name);
+      if (nameSlug && (nameSlug === entryCtxId || entryCtxId.startsWith(`${nameSlug}_`))) {
+        return primaryMeta;
+      }
+      const matcher = compileTermMatcher(name, { minAsciiLength: 3 });
+      if (matcher && matcher.match(entryRealName, entryLower)) {
+        return primaryMeta;
+      }
+    }
+  }
+
+  return {
+    contextId: entryCtxId,
+    displayName: entryRealName,
+    canonicalName: entryRealName,
+    aliases: []
+  };
+}
+
+function pickMeaningfulRealWorldName(candidates: Array<string | undefined>): string {
+  for (const raw of candidates) {
+    const cleaned = raw?.trim();
+    if (!cleaned) continue;
+    const asciiSlug = normalizeDomainSlug(cleaned);
+    if (asciiSlug && isMeaningfulDomainSlug(asciiSlug)) {
+      return cleaned;
+    }
+    // Also accept non-ASCII real-world context names (e.g. 魔兽世界)
+    const unicodeSlug = normalizeGlossaryContextId(cleaned);
+    if (unicodeSlug && /[^\x00-\x7f]/.test(cleaned)) {
+      return cleaned;
+    }
+  }
+  return "";
+}
+
+function resolvePrimaryContextMeta(params: {
+  brief: TranslationBrief;
+  digest: PageDigest;
+  domainHints: ReturnType<typeof resolveDomainHints>;
+  matchedContexts: Array<{ id: string; displayName: string; canonicalName?: string }>;
+}): {
+  contextId: string;
+  displayName: string;
+  canonicalName: string;
+  aliases: string[];
+  broadCategory?: ReturnType<typeof inferBroadCategoryFromProvider>;
+} {
+  const { brief, digest, domainHints, matchedContexts } = params;
+  const domainParts = (brief.domain || "")
+    .split(/[/:|—–-]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const explicitName = pickMeaningfulRealWorldName([
+    brief.pageContext?.product,
+    brief.pageContext?.franchise,
+    domainHints.inferredContext.product,
+    domainHints.inferredContext.franchise,
+    brief.domain,
+    ...domainParts
+  ]);
+
+  const fallbackName =
+    explicitName ||
+    brief.pageContext?.topic?.trim() ||
+    brief.pageContext?.website?.trim() ||
+    digest.siteName?.trim() ||
+    extractDomainFromUrl(digest.url) ||
+    "General";
+
+  const candidateId = normalizeGlossaryContextId(fallbackName) || "general";
+  const matchedExact = matchedContexts.find((ctx) => ctx.id === candidateId);
+  const chosen = matchedExact ?? (explicitName ? undefined : matchedContexts[0]);
+
+  const contextId = chosen?.id || candidateId;
+  const displayName = chosen?.displayName || fallbackName;
+  const canonicalName = chosen?.canonicalName || fallbackName;
+
+  const aliases = Array.from(
+    new Set(
+      [
+        brief.pageContext?.product,
+        brief.pageContext?.franchise,
+        domainHints.inferredContext.product,
+        domainHints.inferredContext.franchise,
+        explicitName,
+        canonicalName
+      ]
+        .map((v) => v?.trim() ?? "")
+        .filter((v) => v.length >= 2 && v.toLowerCase() !== displayName.toLowerCase())
+    )
+  ).slice(0, 12);
+
+  return {
+    contextId,
+    displayName,
+    canonicalName,
+    aliases,
+    broadCategory: inferBroadCategoryFromProvider(domainHints.providerId)
+  };
+}
+
+async function recordTabGlossaryContext(params: {
+  tabId: number | undefined;
+  url: string;
+  targetLanguage: string;
+  brief: TranslationBrief;
+  primaryContextId: string;
+  primaryContextDisplayName: string;
+  matchedContextIds: string[];
+}): Promise<void> {
+  const { tabId, url, targetLanguage, brief, primaryContextId, primaryContextDisplayName } = params;
+  if (typeof tabId !== "number") return;
+
+  const store = getGlossaryStore();
+  const contextIds = Array.from(new Set([primaryContextId, ...params.matchedContextIds])).filter(Boolean);
+  const [storedEntries, allContexts] = await Promise.all([
+    store.getEntriesForContexts(contextIds, targetLanguage),
+    store.listContexts()
+  ]);
+
+  const contextNameMap = new Map<string, string>();
+  for (const ctx of allContexts) {
+    contextNameMap.set(ctx.id, ctx.displayName);
+  }
+  const resolvedPrimaryName = contextNameMap.get(primaryContextId) ?? primaryContextDisplayName;
+
+  const storedByNorm = new Map<string, (typeof storedEntries)[number]>();
+  for (const entry of storedEntries) {
+    const existing = storedByNorm.get(entry.normSource);
+    if (!existing || (entry.originLayer === "user" && existing.originLayer !== "user")) {
+      storedByNorm.set(entry.normSource, entry);
+    }
+  }
+
+  const terms: TabGlossaryTermItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of brief.glossary) {
+    const norm = normalizeGlossaryTermKey(entry.source);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    const stored = storedByNorm.get(norm);
+    const entryContextId = stored?.contextId ?? primaryContextId;
+    terms.push({
+      id: stored?.id,
+      contextId: entryContextId,
+      contextDisplayName: contextNameMap.get(entryContextId) ?? resolvedPrimaryName,
+      source: stored?.source ?? entry.source,
+      target: stored?.target ?? entry.target,
+      canonicalName: stored?.canonicalName ?? entry.canonicalName,
+      originLayer: stored?.originLayer ?? (entry.sourceType === "user" ? "user" : "auto"),
+      sourceType: stored?.sourceType ?? entry.sourceType,
+      verified: stored?.verified ?? entry.verified,
+      sourceUrl: stored?.sourceUrl ?? entry.sourceUrl,
+      note: stored?.note ?? entry.note
+    });
+  }
+
+  await persistTabGlossaryContext({
+    tabId,
+    url,
+    domain: extractDomainFromUrl(url) ?? "",
+    targetLanguage,
+    contextId: primaryContextId,
+    contextDisplayName: resolvedPrimaryName,
+    matchedContextIds: contextIds,
+    terms,
+    updatedAt: Date.now()
+  });
+}
+
+async function getLiveTabGlossaryContext(tabId: number): Promise<TabGlossaryContext | null> {
+  const raw = await loadTabGlossaryContextRaw(tabId);
+  if (!raw) return null;
+
+  const store = getGlossaryStore();
+  const contextIds = Array.from(
+    new Set([raw.contextId, ...(raw.matchedContextIds ?? [])])
+  ).filter(Boolean);
+  const [allContexts, allEntriesRaw] = await Promise.all([
+    store.listContexts(),
+    store.getEntriesForContexts(contextIds, raw.targetLanguage, { includeDeleted: true })
+  ]);
+  const contextMap = new Map(allContexts.map((c) => [c.id, c]));
+  const entryById = new Map(allEntriesRaw.map((e) => [e.id, e]));
+  const entryByNorm = new Map<string, (typeof allEntriesRaw)[number]>();
+  for (const entry of allEntriesRaw) {
+    const prev = entryByNorm.get(entry.normSource);
+    if (!prev || (entry.originLayer === "user" && prev.originLayer !== "user")) {
+      entryByNorm.set(entry.normSource, entry);
+    }
+  }
+
+  const nextTerms: TabGlossaryTermItem[] = [];
+  const seenNorms = new Set<string>();
+
+  for (const item of raw.terms) {
+    const norm = normalizeGlossaryTermKey(item.source);
+    if (!norm || seenNorms.has(norm)) continue;
+    const stored = (item.id ? entryById.get(item.id) : undefined) ?? entryByNorm.get(norm);
+    if (stored?.deleted) continue;
+    seenNorms.add(norm);
+    const ctxId = stored?.contextId ?? item.contextId;
+    const ctxName =
+      contextMap.get(ctxId)?.displayName ??
+      (ctxId === raw.contextId ? raw.contextDisplayName : humanizeContextSlug(ctxId));
+    nextTerms.push({
+      id: stored?.id ?? item.id,
+      contextId: ctxId,
+      contextDisplayName: ctxName,
+      source: stored?.source ?? item.source,
+      target: stored?.target ?? item.target,
+      canonicalName: stored?.canonicalName ?? item.canonicalName,
+      originLayer: stored?.originLayer ?? item.originLayer,
+      sourceType: stored?.sourceType ?? item.sourceType,
+      verified: stored?.verified ?? item.verified,
+      sourceUrl: stored?.sourceUrl ?? item.sourceUrl,
+      note: stored?.note ?? item.note
+    });
+  }
+
+  // Also surface recently added user terms in the primary context so popup shows newly created terms immediately
+  const recentUserEntries = allEntriesRaw
+    .filter((e) => !e.deleted && e.originLayer === "user" && e.contextId === raw.contextId)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const entry of recentUserEntries) {
+    if (seenNorms.has(entry.normSource)) continue;
+    seenNorms.add(entry.normSource);
+    nextTerms.unshift({
+      id: entry.id,
+      contextId: entry.contextId,
+      contextDisplayName:
+        contextMap.get(entry.contextId)?.displayName ?? raw.contextDisplayName,
+      source: entry.source,
+      target: entry.target,
+      canonicalName: entry.canonicalName,
+      originLayer: entry.originLayer,
+      sourceType: entry.sourceType,
+      verified: entry.verified,
+      sourceUrl: entry.sourceUrl,
+      note: entry.note
+    });
+  }
+
+  const resolvedContextId = contextMap.has(raw.contextId)
+    ? raw.contextId
+    : (raw.matchedContextIds ?? []).find((id) => contextMap.has(id)) ?? raw.contextId;
+  const resolvedContextName =
+    contextMap.get(resolvedContextId)?.displayName ?? raw.contextDisplayName;
+
+  return {
+    ...raw,
+    contextId: resolvedContextId,
+    contextDisplayName: resolvedContextName,
+    terms: nextTerms
+  };
+}
+
+function clearBriefMemoryForLanguage(targetLanguage?: string): void {
+  if (!targetLanguage) {
+    briefUrlCache.clear();
+    return;
+  }
+  const token = `::${targetLanguage}`;
+  for (const key of Array.from(briefUrlCache.keys())) {
+    if (key.includes(token)) {
+      briefUrlCache.delete(key);
+    }
+  }
+}
+
+async function appendTabGlossaryTerms(
+  tabId: number | undefined,
+  extraEntries: GlossaryEntry[]
+): Promise<void> {
+  if (typeof tabId !== "number" || extraEntries.length === 0) return;
+  const raw = await loadTabGlossaryContextRaw(tabId);
+  if (!raw) return;
+
+  const existingNorms = new Set(
+    raw.terms.map((item) => normalizeGlossaryTermKey(item.source)).filter(Boolean)
+  );
+  const toAdd = extraEntries.filter((entry) => {
+    const norm = normalizeGlossaryTermKey(entry.source);
+    return Boolean(norm && !existingNorms.has(norm));
+  });
+  if (toAdd.length === 0) return;
+
+  const store = getGlossaryStore();
+  const contextIds = Array.from(
+    new Set([raw.contextId, ...(raw.matchedContextIds ?? [])])
+  ).filter(Boolean);
+  const [storedEntries, allContexts] = await Promise.all([
+    store.getEntriesForContexts(contextIds, raw.targetLanguage),
+    store.listContexts()
+  ]);
+  const contextNameMap = new Map(allContexts.map((ctx) => [ctx.id, ctx.displayName]));
+  const storedByNorm = new Map<string, (typeof storedEntries)[number]>();
+  for (const entry of storedEntries) {
+    const prev = storedByNorm.get(entry.normSource);
+    if (!prev || (entry.originLayer === "user" && prev.originLayer !== "user")) {
+      storedByNorm.set(entry.normSource, entry);
+    }
+  }
+
+  const nextTerms: TabGlossaryTermItem[] = [...raw.terms];
+  for (const entry of toAdd) {
+    const norm = normalizeGlossaryTermKey(entry.source);
+    if (!norm || existingNorms.has(norm)) continue;
+    existingNorms.add(norm);
+    const stored = storedByNorm.get(norm);
+    const entryContextId = stored?.contextId ?? raw.contextId;
+    nextTerms.push({
+      id: stored?.id,
+      contextId: entryContextId,
+      contextDisplayName: contextNameMap.get(entryContextId) ?? raw.contextDisplayName,
+      source: stored?.source ?? entry.source,
+      target: stored?.target ?? entry.target,
+      canonicalName: stored?.canonicalName ?? entry.canonicalName,
+      originLayer: stored?.originLayer ?? (entry.sourceType === "user" ? "user" : "auto"),
+      sourceType: stored?.sourceType ?? entry.sourceType,
+      verified: stored?.verified ?? entry.verified,
+      sourceUrl: stored?.sourceUrl ?? entry.sourceUrl,
+      note: stored?.note ?? entry.note
+    });
+  }
+
+  await persistTabGlossaryContext({
+    ...raw,
+    terms: nextTerms,
+    updatedAt: Date.now()
+  });
+}
+
+async function invalidateCachesForGlossaryTerms(params: {
+  terms: string[];
+  targetLanguage?: string;
+  expectedTargetsByTerm?: Record<string, string | string[]>;
+  preserveActiveBrief?: boolean;
+}): Promise<void> {
+  const uniqueTerms = Array.from(
+    new Set(params.terms.map((t) => t.trim()).filter((t) => t.length > 0))
+  );
+  if (uniqueTerms.length === 0) return;
+
+  clearBriefMemoryForLanguage(params.targetLanguage);
+  try {
+    const settings = await getSettings();
+    if (settings.cacheMaxSizeMb > 0) {
+      await getPersistentCache().invalidateEntriesMatchingTerms({
+        targetLanguage: params.targetLanguage,
+        terms: uniqueTerms,
+        expectedTargetsByTerm: params.expectedTargetsByTerm
+      });
+    } else if (settings.cacheMaxSizeMb === 0) {
+      await clearAllSessionTranslationCaches();
+    }
+  } catch {
+    // Best-effort cache invalidation
+  }
+  void broadcastCacheInvalidated({
+    terms: uniqueTerms,
+    expectedTargetsByTerm: params.expectedTargetsByTerm,
+    preserveActiveBrief: params.preserveActiveBrief
+  });
+}
 
 function pulseSwKeepalive(): void {
   try {
@@ -534,12 +1089,28 @@ function clearBriefMemoryForDomain(domain: string): void {
   }
 }
 
-async function broadcastCacheInvalidated(domain?: string): Promise<void> {
+async function broadcastCacheInvalidated(
+  options?:
+    | string
+    | {
+        domain?: string;
+        terms?: string[];
+        expectedTargetsByTerm?: Record<string, string | string[]>;
+        preserveActiveBrief?: boolean;
+      }
+): Promise<void> {
   if (typeof chrome === "undefined" || typeof chrome.tabs?.query !== "function") return;
-  const target = domain ? normalizeCacheDomain(domain) : "";
-  const message: ContentMessage = target
-    ? { type: "CACHE_INVALIDATED", domain: target }
-    : { type: "CACHE_INVALIDATED" };
+  const opts = typeof options === "string" ? { domain: options } : (options ?? {});
+  const target = opts.domain ? normalizeCacheDomain(opts.domain) : "";
+  const message: ContentMessage = {
+    type: "CACHE_INVALIDATED",
+    ...(target ? { domain: target } : {}),
+    ...(opts.terms && opts.terms.length > 0 ? { terms: opts.terms } : {}),
+    ...(opts.expectedTargetsByTerm && Object.keys(opts.expectedTargetsByTerm).length > 0
+      ? { expectedTargetsByTerm: opts.expectedTargetsByTerm }
+      : {}),
+    ...(opts.preserveActiveBrief ? { preserveActiveBrief: true } : {})
+  };
   try {
     const tabs = await chrome.tabs.query({});
     await Promise.allSettled(
@@ -555,6 +1126,102 @@ async function broadcastCacheInvalidated(domain?: string): Promise<void> {
   } catch {
     // Non-fatal best-effort notification
   }
+}
+
+async function resolveReadTimeGlossaryMatchers(params: {
+  tabId?: number;
+  url?: string;
+  origin?: string;
+  targetLanguage: string;
+}): Promise<CompiledTermMatcher[]> {
+  try {
+    const store = getGlossaryStore();
+    const contextIdSet = new Set<string>();
+
+    if (typeof params.tabId === "number") {
+      const tabCtx = await loadTabGlossaryContextRaw(params.tabId);
+      if (tabCtx && tabCtx.targetLanguage === params.targetLanguage) {
+        if (tabCtx.contextId) contextIdSet.add(tabCtx.contextId);
+        for (const id of tabCtx.matchedContextIds ?? []) {
+          if (id) contextIdSet.add(id);
+        }
+      }
+      const tabSessions = tabSessionIds.get(params.tabId);
+      if (tabSessions) {
+        for (const sid of tabSessions) {
+          const meta = sessionPageMeta.get(sid);
+          if (meta && meta.targetLanguage === params.targetLanguage && meta.matchedContextIds) {
+            for (const id of meta.matchedContextIds) {
+              if (id) contextIdSet.add(id);
+            }
+          }
+        }
+      }
+    }
+
+    if (contextIdSet.size === 0) {
+      const probeUrl = params.url || params.origin || "";
+      if (probeUrl) {
+        const syntheticDigest: PageDigest = {
+          url: probeUrl,
+          title: "",
+          lang: "",
+          description: "",
+          siteName: "",
+          headings: [],
+          candidateTerms: [],
+          sampleText: ""
+        };
+        const hints = resolveDomainHints(syntheticDigest, params.targetLanguage);
+        const matched = await store.matchContextsForPage(syntheticDigest, hints);
+        for (const ctx of matched) {
+          if (ctx.id) contextIdSet.add(ctx.id);
+        }
+      }
+    }
+
+    if (contextIdSet.size === 0) return [];
+    return await store.compileReadTimeMatchersForContexts(
+      Array.from(contextIdSet),
+      params.targetLanguage
+    );
+  } catch {
+    return [];
+  }
+}
+
+function filterStaleIdentityEntries(
+  entries: SerializedIdentityCacheEntry[],
+  matchers: CompiledTermMatcher[],
+  triggeredMultiWordTerms: Map<string, { term: string; targets: Set<string> }>
+): SerializedIdentityCacheEntry[] {
+  if (entries.length === 0 || matchers.length === 0) return entries;
+  const fresh: SerializedIdentityCacheEntry[] = [];
+  for (const entry of entries) {
+    const staleBy = findStaleReadTimeMatchers(
+      entry.source,
+      entry.translated,
+      matchers,
+      entry.updatedAt
+    );
+    if (staleBy.length > 0) {
+      for (const m of staleBy) {
+        if (!m.isMultiWord) continue;
+        const key = m.term.toLowerCase();
+        let rec = triggeredMultiWordTerms.get(key);
+        if (!rec) {
+          rec = { term: m.term, targets: new Set<string>() };
+          triggeredMultiWordTerms.set(key, rec);
+        }
+        for (const tVal of m.expectedTargetsLower ?? []) {
+          rec.targets.add(tVal);
+        }
+      }
+      continue;
+    }
+    fresh.push(entry);
+  }
+  return fresh;
 }
 
 async function resolveCachedBrief(params: {
@@ -624,13 +1291,21 @@ async function handlePreparePageContext(
     throw new Error(t("errorLoginRequired"));
   }
 
+  await ensureGlossaryReady();
+  const glossaryStore = getGlossaryStore();
+  const domainHints = resolveDomainHints(digest, targetLanguage);
+  const pageSignalText = buildPageSignalText(digest);
+  const matchedContexts = await glossaryStore.matchContextsForPage(digest, domainHints);
+  const matchedContextIds = matchedContexts.map((c) => c.id);
+
   const translationStyle = normalizeTranslationStyle(requestedStyle ?? settings.translationStyle);
   const allowStyleFallback = settings.styleCacheBehavior === "reuse";
 
   rememberSessionPageMeta(sessionId, {
     url: digest.url,
     title: digest.title,
-    targetLanguage
+    targetLanguage,
+    matchedContextIds
   });
 
   const routeSig = extractRouteSignature(digest.url);
@@ -643,8 +1318,38 @@ async function handlePreparePageContext(
     maxSizeMb: settings.cacheMaxSizeMb
   });
   if (cachedBrief) {
-    settleBriefDeferred(tabId, sessionId, cachedBrief);
-    return cachedBrief;
+    const primaryMeta = resolvePrimaryContextMeta({
+      brief: cachedBrief,
+      digest,
+      domainHints,
+      matchedContexts
+    });
+    const overlayContextIds = Array.from(
+      new Set([primaryMeta.contextId, ...matchedContextIds])
+    );
+    rememberSessionPageMeta(sessionId, {
+      url: digest.url,
+      title: digest.title,
+      targetLanguage,
+      matchedContextIds: overlayContextIds
+    });
+    const liveBrief = await glossaryStore.applyToBrief(
+      cachedBrief,
+      overlayContextIds,
+      targetLanguage,
+      pageSignalText
+    );
+    void recordTabGlossaryContext({
+      tabId,
+      url: digest.url,
+      targetLanguage,
+      brief: liveBrief,
+      primaryContextId: primaryMeta.contextId,
+      primaryContextDisplayName: primaryMeta.displayName,
+      matchedContextIds: overlayContextIds
+    });
+    settleBriefDeferred(tabId, sessionId, liveBrief);
+    return liveBrief;
   }
 
   const persistent = getPersistentCache();
@@ -658,20 +1363,127 @@ async function handlePreparePageContext(
   getOrCreateBriefDeferred(tabId, sessionId);
 
   const originGlossaryKey = routeSig.origin ? `${routeSig.origin}::${targetLanguage}` : null;
-  const knownGlossary = originGlossaryKey
+  const originGlossary = originGlossaryKey
     ? settings.cacheMaxSizeMb > 0
       ? await persistent.getOriginGlossary(originGlossaryKey, settings.cacheMaxSizeMb)
       : await getOriginGlossaryFromSession(originGlossaryKey)
     : [];
 
+  // Load matching real-world local glossary entries (including tombstones so deleted terms
+  // are filtered out of originGlossary too), merge, then re-sort so page hits & user/verified
+  // entries never get pushed past Stage 2's prompt slice limit by older origin entries.
+  const localContextEntriesRaw = await glossaryStore.getEntriesForContexts(
+    matchedContextIds,
+    targetLanguage,
+    { includeDeleted: true }
+  );
+  const deletedNormSources = new Set<string>();
+  const activeLocalEntries: typeof localContextEntriesRaw = [];
+  for (const entry of localContextEntriesRaw) {
+    if (entry.deleted) {
+      deletedNormSources.add(entry.normSource);
+    } else {
+      activeLocalEntries.push(entry);
+    }
+  }
+  const filteredOriginGlossary =
+    deletedNormSources.size > 0
+      ? originGlossary.filter(
+          (entry) => !deletedNormSources.has(normalizeGlossaryTermKey(entry.source))
+        )
+      : originGlossary;
+
+  const plainPageSignal = stripInlineSlotTags(pageSignalText);
+  const plainPageSignalLower = plainPageSignal.toLowerCase();
+  const entryMatchesPageSignal = (entry: { source: string; canonicalName?: string }): boolean => {
+    if (!plainPageSignal) return false;
+    const srcMatcher = compileTermMatcher(entry.source);
+    if (srcMatcher && srcMatcher.match(plainPageSignal, plainPageSignalLower)) return true;
+    if (entry.canonicalName && entry.canonicalName.toLowerCase() !== entry.source.toLowerCase()) {
+      const canonMatcher = compileTermMatcher(entry.canonicalName);
+      if (canonMatcher && canonMatcher.match(plainPageSignal, plainPageSignalLower)) return true;
+    }
+    return false;
+  };
+
+  const localGlossaryEntries: GlossaryEntry[] = activeLocalEntries.map((entry) =>
+    toGlossaryEntry(entry)
+  );
+  const mergedKnown = mergeGlossaryEntries(
+    filteredOriginGlossary,
+    localGlossaryEntries,
+    Math.max(MAX_ORIGIN_GLOSSARY_TERMS * 2, localGlossaryEntries.length + filteredOriginGlossary.length),
+    "source"
+  );
+  const hitCache = new Map<GlossaryEntry, number>();
+  for (const entry of mergedKnown) {
+    hitCache.set(entry, entryMatchesPageSignal(entry) ? 1 : 0);
+  }
+  mergedKnown.sort((a, b) => {
+    const hitDiff = (hitCache.get(b) ?? 0) - (hitCache.get(a) ?? 0);
+    if (hitDiff !== 0) return hitDiff;
+    const aUser = a.sourceType === "user" ? 1 : 0;
+    const bUser = b.sourceType === "user" ? 1 : 0;
+    if (aUser !== bUser) return bUser - aUser;
+    const aVerified = isVerifiedGlossaryEntry(a) ? 1 : 0;
+    const bVerified = isVerifiedGlossaryEntry(b) ? 1 : 0;
+    if (aVerified !== bVerified) return bVerified - aVerified;
+    return scoreGlossaryAuthority(b) - scoreGlossaryAuthority(a);
+  });
+  const knownGlossary = mergedKnown.slice(0, MAX_ORIGIN_GLOSSARY_TERMS);
+
+  const hintDomainSlugs = deriveSemanticDomainSlugs(domainHints.inferredContext);
+  const lookupCachedTerm = async (query: {
+    domain?: string;
+    canonicalName?: string;
+    term?: string;
+  }) => {
+    const querySlugs = query.domain ? deriveSemanticDomainSlugs({ domain: query.domain }) : [];
+    const queryUnicodeSlug = query.domain ? normalizeGlossaryContextId(query.domain) : "";
+    const candidateContextIds = Array.from(
+      new Set(
+        [queryUnicodeSlug, ...querySlugs, ...matchedContextIds, ...hintDomainSlugs].filter(Boolean)
+      )
+    ).slice(0, 8);
+
+    const localHit = await glossaryStore.lookupTerm({
+      contextIds: candidateContextIds,
+      targetLanguage,
+      canonicalName: query.canonicalName,
+      term: query.term
+    });
+    if (localHit) {
+      return toGlossaryEntry(localHit);
+    }
+
+    if (candidateContextIds.length === 0) return null;
+    if (settings.cacheMaxSizeMb > 0) {
+      return persistent.lookupDomainGlossaryTerm({
+        domainSlugs: candidateContextIds,
+        targetLanguage,
+        canonicalName: query.canonicalName,
+        term: query.term,
+        maxSizeMb: settings.cacheMaxSizeMb
+      });
+    }
+    return lookupDomainGlossaryTermFromSession({
+      domainSlugs: candidateContextIds,
+      targetLanguage,
+      canonicalName: query.canonicalName,
+      term: query.term
+    });
+  };
+
   try {
-    const brief = await analyzePageContext({
+    const analyzedBrief = await analyzePageContext({
       auth: settings.auth,
       model,
       targetLanguage,
       translationStyle,
       digest,
       knownGlossary,
+      domainHints,
+      lookupCachedTerm,
       initialInitiator: reason === "spa-navigation" ? "agent" : "user",
       signal,
       onUsage: (usage) => {
@@ -710,20 +1522,146 @@ async function handlePreparePageContext(
         }
       }
     });
+
+    const primaryMeta = resolvePrimaryContextMeta({
+      brief: analyzedBrief,
+      digest,
+      domainHints,
+      matchedContexts
+    });
+
+    const learnedFromDomain = extractDomainFromUrl(digest.url) ?? undefined;
+    const taggedGlossary = analyzedBrief.glossary.map((entry) =>
+      learnedFromDomain && !entry.learnedFromDomain
+        ? { ...entry, learnedFromDomain }
+        : entry
+    );
+    // Persist only externally verified entries (excluding user entries which are already stored)
+    // to the dedicated local GlossaryStore — always active even when site cache is 0 MB.
+    const verifiedAutoGlossary = taggedGlossary.filter(
+      (entry) => isVerifiedGlossaryEntry(entry) && entry.sourceType !== "user"
+    );
+    const verifiedAllGlossary = taggedGlossary.filter((entry) => isVerifiedGlossaryEntry(entry));
+
+    const ingestedContextIds: string[] = [];
+    const changedAutoTerms: Array<{
+      source: string;
+      target: string;
+      canonicalName?: string;
+    }> = [];
+
+    if (verifiedAutoGlossary.length > 0) {
+      const groupedByContext = new Map<
+        string,
+        {
+          displayName: string;
+          canonicalName: string;
+          aliases: string[];
+          entries: GlossaryEntry[];
+        }
+      >();
+      for (const entry of verifiedAutoGlossary) {
+        const targetMeta = resolveAutoEntryContextTarget(entry, primaryMeta);
+        const existingGroup = groupedByContext.get(targetMeta.contextId);
+        if (existingGroup) {
+          existingGroup.entries.push(entry);
+        } else {
+          groupedByContext.set(targetMeta.contextId, {
+            displayName: targetMeta.displayName,
+            canonicalName: targetMeta.canonicalName,
+            aliases: targetMeta.aliases,
+            entries: [entry]
+          });
+        }
+      }
+
+      for (const [ctxId, group] of groupedByContext) {
+        try {
+          const ingestRes = await glossaryStore.ingestAutoTerms({
+            contextId: ctxId,
+            contextName: group.displayName,
+            canonicalName: group.canonicalName,
+            aliases: group.aliases,
+            broadCategory: primaryMeta.broadCategory,
+            targetLanguage,
+            entries: group.entries
+          });
+          ingestedContextIds.push(ingestRes.context.id);
+          if (ingestRes.changedTerms.length > 0) {
+            changedAutoTerms.push(...ingestRes.changedTerms);
+          }
+        } catch {
+          // Non-fatal: continue persisting remaining contexts
+        }
+      }
+    }
+
+    const overlayContextIds = Array.from(
+      new Set([primaryMeta.contextId, ...matchedContextIds, ...ingestedContextIds])
+    );
+    rememberSessionPageMeta(sessionId, {
+      url: digest.url,
+      title: digest.title,
+      targetLanguage,
+      matchedContextIds: overlayContextIds
+    });
+
+    const brief = await glossaryStore.applyToBrief(
+      analyzedBrief,
+      overlayContextIds,
+      targetLanguage,
+      pageSignalText
+    );
+
+    // Surgically invalidate stale cached blocks on earlier pages that mentioned newly learned
+    // or updated auto terms, BEFORE storing the fresh brief (preserving already-correct blocks).
+    if (changedAutoTerms.length > 0) {
+      const expectedTargetsByTerm: Record<string, string> = {};
+      const changedSources: string[] = [];
+      for (const item of changedAutoTerms) {
+        changedSources.push(item.source);
+        expectedTargetsByTerm[item.source.trim().toLowerCase()] = item.target;
+        if (
+          item.canonicalName &&
+          item.canonicalName.trim().toLowerCase() !== item.source.trim().toLowerCase()
+        ) {
+          changedSources.push(item.canonicalName);
+          expectedTargetsByTerm[item.canonicalName.trim().toLowerCase()] = item.target;
+        }
+      }
+      await invalidateCachesForGlossaryTerms({
+        terms: changedSources,
+        targetLanguage,
+        expectedTargetsByTerm,
+        preserveActiveBrief: true
+      });
+    }
+
     rememberBriefInMemory(urlKey, brief);
+
+    void recordTabGlossaryContext({
+      tabId,
+      url: digest.url,
+      targetLanguage,
+      brief,
+      primaryContextId: primaryMeta.contextId,
+      primaryContextDisplayName: primaryMeta.displayName,
+      matchedContextIds: overlayContextIds
+    });
+
     if (settings.cacheMaxSizeMb > 0) {
       void persistent.putBrief(urlKey, brief, settings.cacheMaxSizeMb);
-      if (originGlossaryKey && brief.glossary.length > 0) {
+      if (originGlossaryKey && verifiedAllGlossary.length > 0) {
         void persistent.mergeOriginGlossary(
           originGlossaryKey,
-          brief.glossary,
+          verifiedAllGlossary,
           settings.cacheMaxSizeMb
         );
       }
     } else {
       void setCachedBriefInSession(urlKey, brief);
-      if (originGlossaryKey && brief.glossary.length > 0) {
-        void mergeOriginGlossaryInSession(originGlossaryKey, brief.glossary);
+      if (originGlossaryKey && verifiedAllGlossary.length > 0) {
+        void mergeOriginGlossaryInSession(originGlossaryKey, verifiedAllGlossary);
       }
     }
     settleBriefDeferred(tabId, sessionId, brief);
@@ -754,13 +1692,25 @@ async function handleGetTabContext(
       requestedStyle ?? settings.translationStyle
     );
     const routeSig = extractRouteSignature(tabUrl);
-    return resolveCachedBrief({
+    const cached = await resolveCachedBrief({
       routeKey: routeSig.normalizedKey,
       targetLanguage,
       translationStyle,
       allowFallback: settings.styleCacheBehavior === "reuse",
       maxSizeMb: settings.cacheMaxSizeMb
     });
+    if (!cached) return null;
+    try {
+      await ensureGlossaryReady();
+      const tabCtx = typeof tabId === "number" ? await loadTabGlossaryContextRaw(tabId) : null;
+      const contextIds = tabCtx?.matchedContextIds ?? [];
+      if (contextIds.length > 0) {
+        return getGlossaryStore().applyToBrief(cached, contextIds, targetLanguage);
+      }
+    } catch {
+      // Fall back to cached brief
+    }
+    return cached;
   }
 
   return null;
@@ -1009,6 +1959,7 @@ async function handleMessage(
     }
 
     case "GET_IDENTITY_CACHE": {
+      await ensureGlossaryReady();
       const settings = await getSettings();
       const modelId = settings.selectedModel || "default";
       const translationStyle = normalizeTranslationStyle(
@@ -1036,6 +1987,11 @@ async function handleMessage(
         .map((s) => buildUiCacheKey(request.origin, request.targetLanguage, modelId, s))
         .filter((k): k is string => Boolean(k));
 
+      let routeEntries: SerializedIdentityCacheEntry[];
+      let originUiEntries: SerializedIdentityCacheEntry[];
+      let fallbackRouteEntries: SerializedIdentityCacheEntry[];
+      let fallbackOriginUiEntries: SerializedIdentityCacheEntry[];
+
       if (settings.cacheMaxSizeMb > 0) {
         const persistent = getPersistentCache();
         const [routeResult, originResult] = await Promise.all([
@@ -1054,32 +2010,88 @@ async function handleMessage(
               )
             : Promise.resolve({ primary: [], fallback: [] })
         ]);
-        return {
-          ok: true,
-          data: {
-            modelId,
-            translationStyle,
-            routeEntries: routeResult.primary,
-            originUiEntries: originResult.primary,
-            fallbackRouteEntries: routeResult.fallback,
-            fallbackOriginUiEntries: originResult.fallback
-          }
-        };
+        routeEntries = routeResult.primary;
+        originUiEntries = originResult.primary;
+        fallbackRouteEntries = routeResult.fallback;
+        fallbackOriginUiEntries = originResult.fallback;
+      } else {
+        [routeEntries, originUiEntries, fallbackRouteEntries, fallbackOriginUiEntries] =
+          await Promise.all([
+            routeScopeKey ? getRouteIdentityCacheFromSession(routeScopeKey) : Promise.resolve([]),
+            originScopeKey
+              ? getOriginUiIdentityCacheFromSession(originScopeKey)
+              : Promise.resolve([]),
+            fallbackRouteKeys.length > 0
+              ? getMergedRouteIdentityCacheFromSession(fallbackRouteKeys)
+              : Promise.resolve([]),
+            fallbackOriginKeys.length > 0
+              ? getMergedOriginUiIdentityCacheFromSession(fallbackOriginKeys)
+              : Promise.resolve([])
+          ]);
       }
 
-      const [routeEntries, originUiEntries, fallbackRouteEntries, fallbackOriginUiEntries] =
-        await Promise.all([
-          routeScopeKey ? getRouteIdentityCacheFromSession(routeScopeKey) : Promise.resolve([]),
-          originScopeKey
-            ? getOriginUiIdentityCacheFromSession(originScopeKey)
-            : Promise.resolve([]),
-          fallbackRouteKeys.length > 0
-            ? getMergedRouteIdentityCacheFromSession(fallbackRouteKeys)
-            : Promise.resolve([]),
-          fallbackOriginKeys.length > 0
-            ? getMergedOriginUiIdentityCacheFromSession(fallbackOriginKeys)
-            : Promise.resolve([])
-        ]);
+      if (
+        routeEntries.length > 0 ||
+        originUiEntries.length > 0 ||
+        fallbackRouteEntries.length > 0 ||
+        fallbackOriginUiEntries.length > 0
+      ) {
+        const readTimeMatchers = await resolveReadTimeGlossaryMatchers({
+          tabId: sender.tab?.id,
+          url: sender.tab?.url || request.routeKey,
+          origin: request.origin,
+          targetLanguage: request.targetLanguage
+        });
+        if (readTimeMatchers.length > 0) {
+          const triggeredMultiWordTerms = new Map<
+            string,
+            { term: string; targets: Set<string> }
+          >();
+          routeEntries = filterStaleIdentityEntries(
+            routeEntries,
+            readTimeMatchers,
+            triggeredMultiWordTerms
+          );
+          originUiEntries = filterStaleIdentityEntries(
+            originUiEntries,
+            readTimeMatchers,
+            triggeredMultiWordTerms
+          );
+          fallbackRouteEntries = filterStaleIdentityEntries(
+            fallbackRouteEntries,
+            readTimeMatchers,
+            triggeredMultiWordTerms
+          );
+          fallbackOriginUiEntries = filterStaleIdentityEntries(
+            fallbackOriginUiEntries,
+            readTimeMatchers,
+            triggeredMultiWordTerms
+          );
+
+          if (triggeredMultiWordTerms.size > 0 && settings.cacheMaxSizeMb > 0) {
+            const terms: string[] = [];
+            const expectedTargetsByTerm: Record<string, string | string[]> = {};
+            for (const [key, rec] of triggeredMultiWordTerms.entries()) {
+              terms.push(rec.term);
+              const targets = Array.from(rec.targets);
+              if (targets.length === 1) {
+                expectedTargetsByTerm[key] = targets[0]!;
+              } else if (targets.length > 1) {
+                expectedTargetsByTerm[key] = targets;
+              }
+            }
+            const domain = extractDomainFromUrl(request.origin) ?? undefined;
+            void getPersistentCache()
+              .invalidateEntriesMatchingTerms({
+                targetLanguage: request.targetLanguage,
+                domain,
+                terms,
+                expectedTargetsByTerm
+              })
+              .catch(() => {});
+          }
+        }
+      }
 
       return {
         ok: true,
@@ -1163,6 +2175,7 @@ async function handleMessage(
     }
 
     case "LOOKUP_CONTENT_CACHE": {
+      await ensureGlossaryReady();
       const settings = await getSettings();
       if (settings.cacheMaxSizeMb <= 0 || request.items.length === 0) {
         return { ok: true, data: { hits: {}, fallbackIds: [] } };
@@ -1179,6 +2192,12 @@ async function handleMessage(
         settings.styleCacheBehavior === "reuse"
           ? getFallbackTranslationStyles(translationStyle)
           : [];
+      const readTimeMatchers = await resolveReadTimeGlossaryMatchers({
+        tabId: sender.tab?.id,
+        url: sender.tab?.url,
+        origin: safeOrigin,
+        targetLanguage: request.targetLanguage
+      });
       const result = await getPersistentCache().lookupContentEntriesWithFallback({
         origin: safeOrigin,
         targetLanguage: request.targetLanguage,
@@ -1186,7 +2205,8 @@ async function handleMessage(
         translationStyle,
         fallbackStyles,
         items: request.items,
-        maxSizeMb: settings.cacheMaxSizeMb
+        maxSizeMb: settings.cacheMaxSizeMb,
+        staleMatchers: readTimeMatchers
       });
       return { ok: true, data: result };
     }
@@ -1215,15 +2235,79 @@ async function handleMessage(
           rememberSessionPageMeta(request.payload.sessionId, {
             url: request.payload.pageUrl,
             title: resolvedTitle,
-            targetLanguage: request.payload.targetLanguage
+            targetLanguage: request.payload.targetLanguage,
+            matchedContextIds: savedMeta?.matchedContextIds
           });
         }
+
+        // Match local glossary terms against THIS batch's block texts (catching terms in
+        // sidebars, nav links, related guides, or below-the-fold sections missed by Stage 2)
+        // and pass them via userPayload.batchGlossary so the system prompt stays KV-cacheable.
+        let batchGlossary: GlossaryEntry[] | undefined;
+        try {
+          await ensureGlossaryReady();
+          const glossaryStore = getGlossaryStore();
+          let contextIds = savedMeta?.matchedContextIds ?? [];
+          if (contextIds.length === 0 && typeof sender.tab?.id === "number") {
+            const tabCtx = await loadTabGlossaryContextRaw(sender.tab.id);
+            if (tabCtx && tabCtx.targetLanguage === request.payload.targetLanguage) {
+              contextIds = Array.from(
+                new Set([tabCtx.contextId, ...(tabCtx.matchedContextIds ?? [])].filter(Boolean))
+              );
+            }
+          }
+          if (contextIds.length === 0) {
+            const brief = request.payload.brief;
+            const syntheticDigest: PageDigest = {
+              url: resolvedUrl,
+              title: resolvedTitle,
+              lang: "",
+              description: brief.summary || "",
+              siteName: brief.pageContext?.website || "",
+              headings: [],
+              candidateTerms: [],
+              sampleText: ""
+            };
+            const hints = resolvedUrl
+              ? resolveDomainHints(syntheticDigest, request.payload.targetLanguage)
+              : undefined;
+            const matched = await glossaryStore.matchContextsForPage(syntheticDigest, hints);
+            const fallbackSlug = normalizeGlossaryContextId(
+              brief.pageContext?.product || brief.pageContext?.franchise || brief.domain || ""
+            );
+            contextIds = Array.from(
+              new Set(
+                [
+                  ...matched.map((c) => c.id),
+                  ...(fallbackSlug && isMeaningfulDomainSlug(fallbackSlug) ? [fallbackSlug] : [])
+                ].filter(Boolean)
+              )
+            );
+          }
+          if (contextIds.length > 0) {
+            const matchedEntries = await glossaryStore.matchEntriesForText({
+              contextIds,
+              targetLanguage: request.payload.targetLanguage,
+              texts: request.payload.items.map((item) => item.text),
+              excludeSources: request.payload.brief.glossary.map((g) => g.source),
+              maxResults: 30
+            });
+            if (matchedEntries.length > 0) {
+              batchGlossary = matchedEntries;
+              void appendTabGlossaryTerms(sender.tab?.id, matchedEntries);
+            }
+          }
+        } catch {
+          // Non-fatal: proceed with brief glossary alone
+        }
+
         return translateBatch({
           auth: settings.auth,
           model,
           payload: {
             ...request.payload,
-            translationStyle
+            translationStyle,
+            ...(batchGlossary ? { batchGlossary } : {})
           },
           signal,
           onUsage: (usage) => {
@@ -1304,6 +2388,124 @@ async function handleMessage(
         .catch(() => {});
       return { ok: true };
     }
+
+    case "GET_GLOSSARY_SNAPSHOT": {
+      await ensureGlossaryReady();
+      const snapshot = await getGlossaryStore().getSnapshot({
+        targetLanguage: request.targetLanguage,
+        contextId: request.contextId
+      });
+      return { ok: true, data: snapshot };
+    }
+
+    case "GET_GLOSSARY_OVERVIEW": {
+      await ensureGlossaryReady();
+      const overview = await getGlossaryStore().getOverview();
+      return { ok: true, data: overview };
+    }
+
+    case "QUERY_GLOSSARY_TERMS": {
+      await ensureGlossaryReady();
+      const page = await getGlossaryStore().queryTerms(request.query);
+      return { ok: true, data: page };
+    }
+
+    case "UPSERT_GLOSSARY_TERM": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const result = await store.upsertUserTerm(request.entry);
+      await invalidateCachesForGlossaryTerms({
+        targetLanguage: result.entry.targetLanguage,
+        terms: [
+          ...result.invalidatedTerms,
+          result.entry.canonicalName ?? ""
+        ]
+      });
+      return {
+        ok: true,
+        data: {
+          entry: result.entry,
+          context: result.context
+        }
+      };
+    }
+
+    case "DELETE_GLOSSARY_TERMS": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const result = await store.deleteTerms(request.ids);
+      for (const lang of result.affectedLanguages) {
+        await invalidateCachesForGlossaryTerms({
+          targetLanguage: lang,
+          terms: result.affectedTerms
+        });
+      }
+      return { ok: true, data: { deletedIds: result.deletedIds } };
+    }
+
+    case "MOVE_GLOSSARY_TERMS": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const result = await store.moveTerms(request.ids, {
+        contextId: request.targetContextId,
+        contextName: request.targetContextName
+      });
+      clearBriefMemoryForLanguage();
+      return {
+        ok: true,
+        data: {
+          movedCount: result.movedCount,
+          targetContext: result.targetContext
+        }
+      };
+    }
+
+    case "RENAME_GLOSSARY_CONTEXT": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const context = await store.renameContext(
+        request.contextId,
+        request.displayName,
+        request.aliases
+      );
+      return { ok: true, data: { context } };
+    }
+
+    case "MERGE_GLOSSARY_CONTEXTS": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const result = await store.mergeContexts(
+        request.sourceContextId,
+        request.targetContextId
+      );
+      clearBriefMemoryForLanguage();
+      return {
+        ok: true,
+        data: {
+          targetContext: result.targetContext,
+          mergedCount: result.mergedCount
+        }
+      };
+    }
+
+    case "DELETE_GLOSSARY_CONTEXT": {
+      await ensureGlossaryReady();
+      const store = getGlossaryStore();
+      const result = await store.deleteContext(request.contextId);
+      for (const lang of result.affectedLanguages) {
+        await invalidateCachesForGlossaryTerms({
+          targetLanguage: lang,
+          terms: result.affectedTerms
+        });
+      }
+      return { ok: true, data: { deletedCount: result.deletedCount } };
+    }
+
+    case "GET_TAB_GLOSSARY_CONTEXT": {
+      await ensureGlossaryReady();
+      const tabContext = await getLiveTabGlossaryContext(request.tabId);
+      return { ok: true, data: tabContext };
+    }
   }
 }
 
@@ -1337,11 +2539,13 @@ chrome.windows?.onFocusChanged?.addListener((windowId) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   abortTabSessions(tabId);
+  void clearTabGlossaryContext(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading") {
     abortTabSessions(tabId);
+    void clearTabGlossaryContext(tabId);
   }
 });
 

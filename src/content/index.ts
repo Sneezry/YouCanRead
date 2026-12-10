@@ -41,7 +41,12 @@ if (!window.__youCanReadController) {
     }
 
     if (message.type === "CACHE_INVALIDATED") {
-      controller.handleCacheInvalidated(message.domain);
+      controller.handleCacheInvalidated({
+        domain: message.domain,
+        terms: message.terms,
+        expectedTargetsByTerm: message.expectedTargetsByTerm,
+        preserveActiveBrief: message.preserveActiveBrief
+      });
       sendResponse({ ok: true });
       return;
     }

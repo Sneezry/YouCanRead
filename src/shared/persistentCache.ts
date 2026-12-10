@@ -14,6 +14,13 @@ import {
   normalizeContentSource
 } from "./cachePolicy.js";
 import {
+  compileTermMatcher,
+  isCachedBlockStaleAtReadTime,
+  isCachedBlockStaleForTerms,
+  stripInlineSlotTags,
+  type CompiledTermMatcher
+} from "./termMatch.js";
+import {
   TRANSLATION_STYLES,
   extractStyleFromCacheKey,
   getStyleCacheSuffix
@@ -65,6 +72,179 @@ const NO_EXPIRY_TIMESTAMP = Number.MAX_SAFE_INTEGER;
 export const MAX_ROUTE_BUNDLE_ENTRIES = 1200;
 export const MAX_ORIGIN_UI_BUNDLE_ENTRIES = 600;
 export const MAX_ORIGIN_GLOSSARY_TERMS = 100;
+export const MAX_DOMAIN_GLOSSARY_TERMS = 120;
+
+const DOMAIN_GLOSSARY_SCOPE_PREFIX = "domain::";
+
+function normalizeGlossaryLookupText(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, "")
+    .trim();
+}
+
+export function scoreGlossaryAuthority(entry: GlossaryEntry): number {
+  if (entry.sourceType === "user") {
+    return 200 + (entry.canonicalName ? 3 : 0);
+  }
+  let score = 30;
+  if (entry.verified === true) {
+    if (entry.sourceType === "official") score = 100;
+    else if (entry.sourceType === "wiki") score = 80;
+    else if (entry.sourceType === "community") score = 60;
+    else score = 65;
+  } else if (entry.verified === false) {
+    if (entry.confidence === "high") score = 40;
+    else if (entry.confidence === "medium") score = 25;
+    else if (entry.confidence === "low") score = 5;
+    else score = 20;
+  } else {
+    if (entry.sourceType === "official") score = 70;
+    else if (entry.sourceType === "wiki") score = 55;
+    else if (entry.confidence === "high") score = 45;
+    else if (entry.confidence === "medium") score = 30;
+    else if (entry.confidence === "low") score = 5;
+  }
+  if (entry.sourceUrl) score += 5;
+  if (entry.canonicalName) score += 3;
+  return score;
+}
+
+function getGlossaryMergeKey(entry: GlossaryEntry, keyMode: "source" | "entity"): string {
+  if (keyMode === "entity" && entry.canonicalName && entry.canonicalName.trim()) {
+    return normalizeGlossaryLookupText(entry.canonicalName);
+  }
+  return normalizeGlossaryLookupText(entry.source);
+}
+
+/**
+ * Authority-aware glossary merger: preserves higher-authority (e.g. verified official)
+ * translations so lower-authority unverified model guesses never overwrite them.
+ */
+export function mergeGlossaryEntries(
+  existing: GlossaryEntry[],
+  incoming: GlossaryEntry[],
+  maxTerms: number,
+  keyMode: "source" | "entity" = "source"
+): GlossaryEntry[] {
+  const mergedByKey = new Map<string, GlossaryEntry>();
+
+  const upsert = (candidate: GlossaryEntry) => {
+    if (!candidate?.source?.trim() || !candidate?.target?.trim()) return;
+    const key = getGlossaryMergeKey(candidate, keyMode);
+    if (!key) return;
+    const prev = mergedByKey.get(key);
+    if (!prev) {
+      mergedByKey.set(key, { ...candidate });
+      return;
+    }
+
+    const prevScore = scoreGlossaryAuthority(prev);
+    const nextScore = scoreGlossaryAuthority(candidate);
+    if (prevScore > nextScore) {
+      // Keep higher-authority target & provenance, only filling missing descriptive metadata
+      mergedByKey.set(key, {
+        ...prev,
+        canonicalName: prev.canonicalName ?? candidate.canonicalName,
+        entityType: prev.entityType ?? candidate.entityType,
+        domain: prev.domain ?? candidate.domain,
+        note: prev.note ?? candidate.note
+      });
+      return;
+    }
+
+    const sameTarget =
+      normalizeGlossaryLookupText(prev.target) === normalizeGlossaryLookupText(candidate.target);
+    mergedByKey.set(key, {
+      ...prev,
+      ...candidate,
+      sourceUrl: candidate.sourceUrl ?? (sameTarget ? prev.sourceUrl : undefined),
+      learnedFromDomain: candidate.learnedFromDomain ?? prev.learnedFromDomain,
+      canonicalName: candidate.canonicalName ?? prev.canonicalName,
+      entityType: candidate.entityType ?? prev.entityType,
+      domain: candidate.domain ?? prev.domain,
+      note: candidate.note ?? prev.note
+    });
+  };
+
+  for (const item of existing) upsert(item);
+  for (const item of incoming) upsert(item);
+
+  const list = Array.from(mergedByKey.values());
+  return list.length > maxTerms ? list.slice(list.length - maxTerms) : list;
+}
+
+/**
+ * Returns true only when a glossary entry has verified external provenance
+ * (never an unverified model guess).
+ */
+export function isVerifiedGlossaryEntry(entry: GlossaryEntry | null | undefined): boolean {
+  return Boolean(
+    entry &&
+      entry.source?.trim() &&
+      entry.target?.trim() &&
+      (entry.sourceType === "user" || (entry.verified === true && entry.sourceType !== "model"))
+  );
+}
+
+export function findMatchingGlossaryEntry(
+  entries: GlossaryEntry[],
+  query: { canonicalName?: string; term?: string; requireVerifiedOrHigh?: boolean }
+): GlossaryEntry | null {
+  const canonicalNorm = query.canonicalName ? normalizeGlossaryLookupText(query.canonicalName) : "";
+  const termNorm = query.term ? normalizeGlossaryLookupText(query.term) : "";
+  if (!canonicalNorm && !termNorm) return null;
+
+  let best: GlossaryEntry | null = null;
+  let bestScore = -1;
+
+  for (const entry of entries) {
+    if (!entry?.source || !entry?.target) continue;
+    if (query.requireVerifiedOrHigh && !isVerifiedGlossaryEntry(entry)) {
+      continue;
+    }
+
+    const entryCanonical = entry.canonicalName ? normalizeGlossaryLookupText(entry.canonicalName) : "";
+    const entrySource = normalizeGlossaryLookupText(entry.source);
+
+    let matchBonus = 0;
+    if (canonicalNorm && entryCanonical && canonicalNorm === entryCanonical) {
+      matchBonus = 200;
+    } else if (canonicalNorm && canonicalNorm === entrySource) {
+      matchBonus = 150;
+    } else if (termNorm && termNorm === entrySource) {
+      matchBonus = 120;
+    } else if (termNorm && entryCanonical && termNorm === entryCanonical) {
+      matchBonus = 100;
+    } else {
+      continue;
+    }
+
+    const total = matchBonus + scoreGlossaryAuthority(entry);
+    if (total > bestScore) {
+      bestScore = total;
+      best = entry;
+    }
+  }
+
+  return best;
+}
+
+export function parseDomainGlossaryKey(
+  key: string
+): { targetLanguage: string; domainSlug: string } | null {
+  const prefix = `g::${CACHE_PROMPT_VERSION}::${DOMAIN_GLOSSARY_SCOPE_PREFIX}`;
+  if (!key.startsWith(prefix)) return null;
+  const rest = key.slice(prefix.length);
+  const sep = rest.indexOf("::");
+  if (sep <= 0 || sep >= rest.length - 2) return null;
+  return {
+    targetLanguage: rest.slice(0, sep),
+    domainSlug: rest.slice(sep + 2)
+  };
+}
 
 const COMPRESSION_MIN_BYTES = 256;
 const RECORD_OVERHEAD_BYTES = 96;
@@ -1503,6 +1683,10 @@ export class PersistentTranslationCache {
     return `g::${CACHE_PROMPT_VERSION}::${scopeKey}`;
   }
 
+  private makeDomainGlossaryKey(domainSlug: string, targetLanguage: string): string {
+    return `g::${CACHE_PROMPT_VERSION}::${DOMAIN_GLOSSARY_SCOPE_PREFIX}${targetLanguage}::${domainSlug}`;
+  }
+
   // ---- Generic Bundle Read Helper ----
 
   private async readBundlePayload<T>(key: string, maxSizeMb: number): Promise<T | null> {
@@ -1790,6 +1974,7 @@ export class PersistentTranslationCache {
     fallbackStyles?: TranslationStyle[];
     items: ContentCacheQueryItem[];
     maxSizeMb: number;
+    staleMatchers?: CompiledTermMatcher[];
   }): Promise<ContentCacheLookupResult> {
     if (this.resolveMaxBytes(params.maxSizeMb) <= 0 || params.items.length === 0) {
       return { hits: {}, fallbackIds: [] };
@@ -1817,9 +2002,11 @@ export class PersistentTranslationCache {
     try {
       const records = await this.driver.getContentMany(candidates.map((c) => c.key));
       const now = this.nowFn();
+      const staleMatchers = params.staleMatchers ?? [];
       const hits: Record<string, string> = {};
       const fallbackIds: string[] = [];
       const toTouch: Array<{ key: string; lastUsedAt: number }> = [];
+      const staleKeysToDelete: string[] = [];
       const missed: Array<{ item: ContentCacheQueryItem; canonical: string }> = [];
       let hitCount = 0;
       let savedChars = 0;
@@ -1835,6 +2022,14 @@ export class PersistentTranslationCache {
           rec.hasSlots === item.hasSlots &&
           rec.slotCount === item.slotCount
         ) {
+          if (
+            staleMatchers.length > 0 &&
+            isCachedBlockStaleAtReadTime(rec.source, rec.translated, staleMatchers, rec.updatedAt)
+          ) {
+            staleKeysToDelete.push(key);
+            missed.push({ item, canonical });
+            continue;
+          }
           hits[item.id] = rec.translated;
           hitCount += 1;
           savedChars += canonical.length + rec.translated.length;
@@ -1887,6 +2082,18 @@ export class PersistentTranslationCache {
               continue;
             }
             if (
+              staleMatchers.length > 0 &&
+              isCachedBlockStaleAtReadTime(
+                rec.source,
+                rec.translated,
+                staleMatchers,
+                rec.updatedAt
+              )
+            ) {
+              staleKeysToDelete.push(fallbackKeys[idx]!);
+              continue;
+            }
+            if (
               !bestRec ||
               rec.lastUsedAt > bestRec.lastUsedAt ||
               (rec.lastUsedAt === bestRec.lastUsedAt && rec.updatedAt > bestRec.updatedAt)
@@ -1906,6 +2113,10 @@ export class PersistentTranslationCache {
             }
           }
         }
+      }
+
+      if (staleKeysToDelete.length > 0) {
+        void this.driver.deleteContentKeys(staleKeysToDelete).catch(() => {});
       }
 
       if (toTouch.length > 0 || hitCount > 0) {
@@ -2102,18 +2313,12 @@ export class PersistentTranslationCache {
           if (Array.isArray(decoded)) existing = decoded;
         }
 
-        const mergedByKey = new Map<string, GlossaryEntry>();
-        for (const item of existing) {
-          if (item.source && item.target) {
-            mergedByKey.set(item.source.toLowerCase(), item);
-          }
-        }
-        for (const item of incoming) {
-          if (item.source && item.target) {
-            mergedByKey.set(item.source.toLowerCase(), item);
-          }
-        }
-        const mergedList = Array.from(mergedByKey.values()).slice(-MAX_ORIGIN_GLOSSARY_TERMS);
+        const mergedList = mergeGlossaryEntries(
+          existing,
+          incoming,
+          MAX_ORIGIN_GLOSSARY_TERMS,
+          "source"
+        );
         const { bytes, rawBytes, compressed } = await compressJsonPayload(mergedList, {
           disableCompression: this.disableCompression
         });
@@ -2136,6 +2341,145 @@ export class PersistentTranslationCache {
         // Non-fatal
       }
     });
+  }
+
+  // ---- Cross-Site Domain Entity Glossary (domain + entity + target_locale) ----
+
+  async getDomainGlossary(
+    domainSlug: string,
+    targetLanguage: string,
+    maxSizeMb: number
+  ): Promise<GlossaryEntry[]> {
+    const slug = domainSlug.trim().toLowerCase();
+    if (!slug || !targetLanguage) return [];
+    const res = await this.readBundlePayload<GlossaryEntry[]>(
+      this.makeDomainGlossaryKey(slug, targetLanguage),
+      maxSizeMb
+    );
+    return Array.isArray(res) ? res : [];
+  }
+
+  async mergeDomainGlossary(
+    domainSlug: string,
+    targetLanguage: string,
+    incoming: GlossaryEntry[],
+    maxSizeMb: number
+  ): Promise<void> {
+    const slug = domainSlug.trim().toLowerCase();
+    const maxBytes = this.resolveMaxBytes(maxSizeMb);
+    if (!slug || !targetLanguage || maxBytes <= 0 || incoming.length === 0) return;
+
+    // Only persist entries backed by verified external provenance to cross-site domain glossaries
+    const eligible = incoming.filter((entry) => isVerifiedGlossaryEntry(entry));
+    if (eligible.length === 0) return;
+
+    const key = this.makeDomainGlossaryKey(slug, targetLanguage);
+    await this.enqueueKeyWrite(key, async () => {
+      try {
+        const now = this.nowFn();
+        const existingRec = await this.driver.getBundle(key);
+        let existing: GlossaryEntry[] = [];
+        if (existingRec) {
+          const decoded = await decompressJsonPayload<GlossaryEntry[]>(
+            existingRec.payload,
+            existingRec.compressed
+          );
+          if (Array.isArray(decoded)) existing = decoded;
+        }
+
+        const mergedList = mergeGlossaryEntries(
+          existing,
+          eligible,
+          MAX_DOMAIN_GLOSSARY_TERMS,
+          "entity"
+        );
+        const { bytes, rawBytes, compressed } = await compressJsonPayload(mergedList, {
+          disableCompression: this.disableCompression
+        });
+        const byteSize = estimateBundleRecordBytes(key, bytes.byteLength);
+
+        const meta = await this.driver.putBundle({
+          key,
+          kind: "glossary",
+          payload: bytes,
+          compressed,
+          byteSize,
+          rawBytes,
+          entryCount: mergedList.length,
+          updatedAt: now,
+          lastUsedAt: now,
+          expiresAt: NO_EXPIRY_TIMESTAMP
+        });
+        await this.maybeMaintainQuota(meta, maxBytes, now);
+      } catch {
+        // Non-fatal
+      }
+    });
+  }
+
+  async listDomainGlossarySlugs(
+    targetLanguage: string,
+    maxSizeMb: number
+  ): Promise<string[]> {
+    if (!targetLanguage || this.resolveMaxBytes(maxSizeMb) <= 0) return [];
+    try {
+      const bundles = await this.driver.listBundleMetadata();
+      const slugs: string[] = [];
+      for (const b of bundles) {
+        if (b.kind !== "glossary") continue;
+        const parsed = parseDomainGlossaryKey(b.key);
+        if (parsed && parsed.targetLanguage === targetLanguage) {
+          slugs.push(parsed.domainSlug);
+        }
+      }
+      return slugs;
+    } catch {
+      return [];
+    }
+  }
+
+  async lookupDomainGlossaryTerm(params: {
+    domainSlugs: string[];
+    targetLanguage: string;
+    canonicalName?: string;
+    term?: string;
+    maxSizeMb: number;
+  }): Promise<GlossaryEntry | null> {
+    if (
+      params.domainSlugs.length === 0 ||
+      !params.targetLanguage ||
+      this.resolveMaxBytes(params.maxSizeMb) <= 0
+    ) {
+      return null;
+    }
+
+    const keys = params.domainSlugs
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .map((s) => this.makeDomainGlossaryKey(s, params.targetLanguage));
+    if (keys.length === 0) return null;
+
+    try {
+      const records = await this.driver.getBundlesMany(keys);
+      const now = this.nowFn();
+      const allEntries: GlossaryEntry[] = [];
+      for (const rec of records) {
+        if (!rec) continue;
+        const decoded = await decompressJsonPayload<GlossaryEntry[]>(rec.payload, rec.compressed);
+        if (!Array.isArray(decoded)) continue;
+        if (now - rec.lastUsedAt >= SLIDING_REFRESH_MIN_INTERVAL_MS) {
+          void this.driver.touchBundle(rec.key, now).catch(() => {});
+        }
+        allEntries.push(...decoded);
+      }
+      return findMatchingGlossaryEntry(allEntries, {
+        canonicalName: params.canonicalName,
+        term: params.term,
+        requireVerifiedOrHigh: true
+      });
+    } catch {
+      return null;
+    }
   }
 
   // ---- Hit Recording, Stats, Quota Maintenance & Clear ----
@@ -2344,6 +2688,41 @@ export class PersistentTranslationCache {
       const result = await this.driver.deleteByKeyPredicate(
         (key) => extractDomainFromCacheKey(key) === target
       );
+
+      // Also prune cross-site domain glossary entries exclusively learned from this site
+      const bundles = await this.driver.listBundleMetadata();
+      const now = this.nowFn();
+      for (const b of bundles) {
+        if (b.kind !== "glossary" || !parseDomainGlossaryKey(b.key)) continue;
+        const rec = await this.driver.getBundle(b.key);
+        if (!rec) continue;
+        const decoded = await decompressJsonPayload<GlossaryEntry[]>(rec.payload, rec.compressed);
+        if (!Array.isArray(decoded)) continue;
+        const remaining = decoded.filter(
+          (entry) => normalizeCacheDomain(entry.learnedFromDomain ?? "") !== target
+        );
+        if (remaining.length === decoded.length) continue;
+        if (remaining.length === 0) {
+          await this.driver.deleteBundle(b.key);
+        } else {
+          const { bytes, rawBytes, compressed } = await compressJsonPayload(remaining, {
+            disableCompression: this.disableCompression
+          });
+          await this.driver.putBundle({
+            key: b.key,
+            kind: "glossary",
+            payload: bytes,
+            compressed,
+            byteSize: estimateBundleRecordBytes(b.key, bytes.byteLength),
+            rawBytes,
+            entryCount: remaining.length,
+            updatedAt: now,
+            lastUsedAt: rec.lastUsedAt,
+            expiresAt: NO_EXPIRY_TIMESTAMP
+          });
+        }
+      }
+
       return {
         deletedCount: result.deletedCount,
         freedBytes: result.freedBytes,
@@ -2352,6 +2731,219 @@ export class PersistentTranslationCache {
     } catch {
       return { deletedCount: 0, freedBytes: 0, stats: await this.getStats(maxSizeMb) };
     }
+  }
+
+  /**
+   * Read-only export of legacy cross-site domain glossary bundles (`g::v1::domain::*`)
+   * for one-time migration into the dedicated local GlossaryStore.
+   */
+  async exportAllDomainGlossaries(): Promise<
+    Array<{ targetLanguage: string; domainSlug: string; entries: GlossaryEntry[] }>
+  > {
+    try {
+      const bundles = await this.driver.listBundleMetadata();
+      const out: Array<{ targetLanguage: string; domainSlug: string; entries: GlossaryEntry[] }> = [];
+      for (const b of bundles) {
+        if (b.kind !== "glossary") continue;
+        const parsed = parseDomainGlossaryKey(b.key);
+        if (!parsed) continue;
+        const rec = await this.driver.getBundle(b.key);
+        if (!rec) continue;
+        const decoded = await decompressJsonPayload<GlossaryEntry[]>(rec.payload, rec.compressed);
+        if (!Array.isArray(decoded) || decoded.length === 0) continue;
+        out.push({
+          targetLanguage: parsed.targetLanguage,
+          domainSlug: parsed.domainSlug,
+          entries: decoded
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Surgically invalidates only cached route/origin-ui/content blocks whose source text
+   * mentions any of the edited/deleted/newly-learned glossary terms, preserving all
+   * unrelated cached translations on the site.
+   *
+   * When `expectedTargetsByTerm` is provided (e.g. for newly auto-learned terms), blocks
+   * whose cached translation ALREADY contains the expected target are preserved.
+   */
+  async invalidateEntriesMatchingTerms(params: {
+    targetLanguage?: string;
+    terms: string[];
+    domain?: string;
+    expectedTargetsByTerm?: Record<string, string | string[]>;
+    throwOnError?: boolean;
+  }): Promise<number> {
+    const normalizedExpected = new Map<string, string | string[]>();
+    if (params.expectedTargetsByTerm) {
+      for (const [rawKey, rawVal] of Object.entries(params.expectedTargetsByTerm)) {
+        const k = rawKey.trim().toLowerCase();
+        if (!k || !rawVal) continue;
+        if (Array.isArray(rawVal)) {
+          const vals = rawVal.map((v) => v?.trim()).filter((v): v is string => Boolean(v));
+          if (vals.length > 0) normalizedExpected.set(k, vals);
+        } else {
+          const v = rawVal.trim();
+          if (v) normalizedExpected.set(k, v);
+        }
+      }
+    }
+
+    const matchers: CompiledTermMatcher[] = [];
+    const seenTerms = new Set<string>();
+    for (const rawTerm of params.terms) {
+      const cleaned = rawTerm.trim();
+      if (!cleaned) continue;
+      const lower = cleaned.toLowerCase();
+      if (seenTerms.has(lower)) continue;
+      seenTerms.add(lower);
+      const compiled = compileTermMatcher(cleaned, {
+        expectedTarget: normalizedExpected.get(lower)
+      });
+      if (compiled) matchers.push(compiled);
+    }
+    if (matchers.length === 0) return 0;
+
+    const targetDomain = params.domain ? normalizeCacheDomain(params.domain) : "";
+    const targetLang = params.targetLanguage?.trim() || "";
+    const langMiddle = targetLang ? `::${targetLang}::` : "";
+    const langSuffix = targetLang ? `::${targetLang}` : "";
+    const matchesKeyScope = (key: string): boolean => {
+      if (targetDomain && extractDomainFromCacheKey(key) !== targetDomain) return false;
+      if (targetLang && !key.includes(langMiddle) && !key.endsWith(langSuffix)) return false;
+      return true;
+    };
+    const isBriefStale = (brief: TranslationBrief): boolean => {
+      const briefTexts = [
+        brief.summary,
+        brief.domain,
+        brief.pageContext?.topic,
+        ...(Array.isArray(brief.searchedTerms) ? brief.searchedTerms : []),
+        ...(Array.isArray(brief.glossary)
+          ? brief.glossary.flatMap((g) => [g?.source ?? "", g?.canonicalName ?? ""])
+          : [])
+      ]
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .join("\n");
+      if (!briefTexts) return false;
+      const plain = stripInlineSlotTags(briefTexts);
+      const plainLower = plain.toLowerCase();
+
+      const briefTargetsBySource = new Map<string, string>();
+      if (Array.isArray(brief.glossary)) {
+        for (const g of brief.glossary) {
+          if (typeof g?.target !== "string") continue;
+          const normTarget = g.target.trim().toLowerCase();
+          if (typeof g.source === "string" && g.source.trim()) {
+            briefTargetsBySource.set(g.source.trim().toLowerCase(), normTarget);
+          }
+          if (typeof g.canonicalName === "string" && g.canonicalName.trim()) {
+            briefTargetsBySource.set(g.canonicalName.trim().toLowerCase(), normTarget);
+          }
+        }
+      }
+
+      for (const matcher of matchers) {
+        if (!matcher.match(plain, plainLower)) continue;
+        const expected = matcher.expectedTargetsLower;
+        if (!expected || expected.length === 0) return true;
+        const existingTarget = briefTargetsBySource.get(matcher.term.toLowerCase());
+        if (!existingTarget || !expected.some((exp) => existingTarget.includes(exp))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let removedCount = 0;
+    try {
+      const now = this.nowFn();
+      const bundles = await this.driver.listBundleMetadata();
+      for (const b of bundles) {
+        if (b.kind !== "route" && b.kind !== "origin-ui" && b.kind !== "brief") continue;
+        if (!matchesKeyScope(b.key)) continue;
+        await this.enqueueKeyWrite(b.key, async () => {
+          const rec = await this.driver.getBundle(b.key);
+          if (!rec) return;
+          if (b.kind === "brief") {
+            const brief = await decompressJsonPayload<TranslationBrief>(
+              rec.payload,
+              rec.compressed
+            );
+            if (brief && typeof brief === "object" && isBriefStale(brief)) {
+              await this.driver.deleteBundle(b.key);
+              removedCount += 1;
+            }
+            return;
+          }
+
+          const decoded = await decompressJsonPayload<unknown>(rec.payload, rec.compressed);
+          const entries = decodeIdentityEntries(decoded);
+          if (entries.length === 0) return;
+          const remaining = entries.filter(
+            (entry) => !isCachedBlockStaleForTerms(entry.source, entry.translated, matchers)
+          );
+          const delta = entries.length - remaining.length;
+          if (delta <= 0) return;
+          removedCount += delta;
+          if (remaining.length === 0) {
+            await this.driver.deleteBundle(b.key);
+          } else {
+            const encoded = encodeIdentityEntries(remaining);
+            const { bytes, rawBytes, compressed } = await compressJsonPayload(encoded, {
+              disableCompression: this.disableCompression
+            });
+            await this.driver.putBundle({
+              key: b.key,
+              kind: b.kind,
+              payload: bytes,
+              compressed,
+              byteSize: estimateBundleRecordBytes(b.key, bytes.byteLength),
+              rawBytes,
+              entryCount: remaining.length,
+              updatedAt: now,
+              lastUsedAt: rec.lastUsedAt,
+              expiresAt: NO_EXPIRY_TIMESTAMP
+            });
+          }
+        });
+      }
+
+      const contentMeta = await this.driver.listContentMetadata();
+      const candidateKeys = contentMeta
+        .map((m) => m.key)
+        .filter((key) => matchesKeyScope(key));
+      const keysToDelete: string[] = [];
+      const CHUNK = 200;
+      for (let i = 0; i < candidateKeys.length; i += CHUNK) {
+        const chunkKeys = candidateKeys.slice(i, i + CHUNK);
+        const records = await this.driver.getContentMany(chunkKeys);
+        for (let j = 0; j < chunkKeys.length; j++) {
+          const rec = records[j];
+          if (
+            rec &&
+            typeof rec.source === "string" &&
+            isCachedBlockStaleForTerms(rec.source, rec.translated ?? "", matchers)
+          ) {
+            keysToDelete.push(chunkKeys[j]!);
+          }
+        }
+      }
+      if (keysToDelete.length > 0) {
+        await this.driver.deleteContentKeys(keysToDelete);
+        removedCount += keysToDelete.length;
+      }
+    } catch (error) {
+      if (params.throwOnError) {
+        throw error;
+      }
+      // Non-fatal
+    }
+    return removedCount;
   }
 
   /**

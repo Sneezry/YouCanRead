@@ -904,4 +904,100 @@ describe("persistentCache domain extraction, listing & single-domain clearing", 
     expect(finalRes.stats.bundleCount).toBe(0);
     expect(finalRes.stats.contentEntryCount).toBe(0);
   });
+
+  test("persists cross-site domain glossaries with authority-aware merge, isolates listDomains, and prunes learnedFromDomain on clearDomain", async () => {
+    const now = 1_700_000_000_000;
+    const driver = new MemoryCacheDriver();
+    const cache = new PersistentTranslationCache({
+      driver,
+      now: () => now,
+      disableCompression: true
+    });
+
+    // Save verified official WoW term learned on wowhead.com
+    await cache.mergeDomainGlossary(
+      "world_of_warcraft",
+      "zh-CN",
+      [
+        {
+          source: "Midnight",
+          canonicalName: "World of Warcraft: Midnight",
+          entityType: "game_expansion",
+          domain: "World of Warcraft",
+          target: "至暗之夜",
+          confidence: "high",
+          verified: true,
+          sourceType: "official",
+          sourceUrl: "https://wow.blizzard.cn/zh-cn/news/midnight",
+          learnedFromDomain: "www.wowhead.com"
+        }
+      ],
+      50
+    );
+
+    // A later unverified model guess (even with confidence="high" or omitted `verified`) must NOT be persisted or overwrite verified entries
+    await cache.mergeDomainGlossary(
+      "world_of_warcraft",
+      "zh-CN",
+      [
+        {
+          source: "Midnight",
+          target: "午夜",
+          confidence: "medium",
+          verified: false,
+          sourceType: "model",
+          learnedFromDomain: "www.reddit.com"
+        },
+        {
+          source: "Turbulent Timeways",
+          target: "动荡时光之路",
+          confidence: "high",
+          sourceType: "model",
+          learnedFromDomain: "www.wowhead.com"
+        },
+        {
+          source: "Forever",
+          target: "永恒",
+          confidence: "high",
+          learnedFromDomain: "www.wowhead.com"
+        },
+        {
+          source: "Quel'Thalas",
+          target: "奎尔萨拉斯",
+          confidence: "high",
+          verified: true,
+          sourceType: "wiki",
+          learnedFromDomain: "www.icy-veins.com"
+        }
+      ],
+      50
+    );
+
+    const wowTerms = await cache.getDomainGlossary("world_of_warcraft", "zh-CN", 50);
+    const midnight = wowTerms.find((t) => t.source === "Midnight");
+    expect(midnight?.target).toBe("至暗之夜");
+    expect(midnight?.verified).toBe(true);
+    expect(midnight?.sourceType).toBe("official");
+    expect(wowTerms.find((t) => t.source === "Turbulent Timeways")).toBeUndefined();
+    expect(wowTerms.find((t) => t.source === "Forever")).toBeUndefined();
+
+    // Cross-site lookup by domain slug + term works immediately
+    expect(await cache.listDomainGlossarySlugs("zh-CN", 50)).toEqual(["world_of_warcraft"]);
+    const hit = await cache.lookupDomainGlossaryTerm({
+      domainSlugs: ["world_of_warcraft"],
+      targetLanguage: "zh-CN",
+      term: "Midnight",
+      maxSizeMb: 50
+    });
+    expect(hit?.target).toBe("至暗之夜");
+
+    // Domain-level glossaries never pollute listDomains() with a bogus "domain" hostname
+    expect(await cache.listDomains()).toEqual([]);
+
+    // Clearing www.wowhead.com prunes only entries learned from wowhead.com while keeping icy-veins entries
+    await cache.clearDomain("www.wowhead.com", 50);
+    const afterClear = await cache.getDomainGlossary("world_of_warcraft", "zh-CN", 50);
+    expect(afterClear.find((t) => t.source === "Midnight")).toBeUndefined();
+    expect(afterClear.find((t) => t.source === "Quel'Thalas")?.target).toBe("奎尔萨拉斯");
+  });
 });

@@ -14,6 +14,9 @@
   "navSettings": {
     "message": "設定"
   },
+  "navGlossary": {
+    "message": "術語表"
+  },
   "navCache": {
     "message": "站點快取"
   },
@@ -1013,5 +1016,513 @@
   },
   "errorInvalidTranslationJson": {
     "message": "模型回傳的翻譯結果不是有效的 JSON 格式"
+  },
+  "glossaryPageTitle": {
+    "message": "術語表 · YouCanRead"
+  },
+  "glossaryHeading": {
+    "message": "術語表"
+  },
+  "glossaryActionAdd": {
+    "message": "新增術語"
+  },
+  "glossaryLoadingAria": {
+    "message": "正在載入術語表"
+  },
+  "glossaryEmptyTitle": {
+    "message": "還沒有本機術語"
+  },
+  "glossaryEmptyDesc": {
+    "message": "翻譯網頁時查證過的專業術語會自動儲存在這裡，你也可以隨時手動新增。"
+  },
+  "glossaryContextEmptyTitle": {
+    "message": "目前領域還沒有術語"
+  },
+  "glossaryContextEmptyDesc": {
+    "message": "可以在此新增術語，或從其他領域移入。"
+  },
+  "glossaryContextsAria": {
+    "message": "領域清單"
+  },
+  "glossarySidebarSearchPlaceholder": {
+    "message": "篩選領域…"
+  },
+  "glossarySidebarSearchAria": {
+    "message": "篩選領域"
+  },
+  "glossarySidebarContextsHeading": {
+    "message": "領域"
+  },
+  "glossarySidebarEmpty": {
+    "message": "沒有符合的領域"
+  },
+  "glossarySidebarShowMore": {
+    "message": "顯示更多（剩餘 $COUNT$ 個）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossarySidebarSummary": {
+    "message": "共 $TOTAL$ 筆 · 手動 $MANUAL$ 筆",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "1,240"
+      },
+      "manual": {
+        "content": "$2",
+        "example": "42"
+      }
+    }
+  },
+  "glossaryContextPickerAria": {
+    "message": "切換領域"
+  },
+  "glossaryContextAll": {
+    "message": "全部術語"
+  },
+  "glossaryContextAliases": {
+    "message": "別名：$ALIASES$",
+    "placeholders": {
+      "aliases": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryContextRename": {
+    "message": "重新命名"
+  },
+  "glossaryContextMerge": {
+    "message": "合併…"
+  },
+  "glossaryContextDelete": {
+    "message": "刪除領域"
+  },
+  "glossaryAddTitle": {
+    "message": "新增術語"
+  },
+  "glossaryEditTitle": {
+    "message": "編輯術語"
+  },
+  "glossaryFieldSource": {
+    "message": "原文"
+  },
+  "glossaryFieldSourcePlaceholder": {
+    "message": "例如 Turbulent Timeways"
+  },
+  "glossaryFieldTarget": {
+    "message": "譯文"
+  },
+  "glossaryFieldTargetPlaceholder": {
+    "message": "例如 紊亂時間流"
+  },
+  "glossaryFieldContext": {
+    "message": "領域"
+  },
+  "glossaryFieldContextPlaceholder": {
+    "message": "例如 魔獸世界 或 World of Warcraft"
+  },
+  "glossaryFieldLanguage": {
+    "message": "目標語言"
+  },
+  "glossaryFieldNote": {
+    "message": "備註（選填）"
+  },
+  "glossaryFieldNotePlaceholder": {
+    "message": "區分歧義或用法說明"
+  },
+  "glossaryActionSave": {
+    "message": "儲存"
+  },
+  "glossaryActionEdit": {
+    "message": "編輯"
+  },
+  "glossaryActionDelete": {
+    "message": "刪除"
+  },
+  "glossaryActionEditAria": {
+    "message": "編輯「$TERM$」",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryActionDeleteAria": {
+    "message": "刪除「$TERM$」",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryInlineEditAria": {
+    "message": "編輯「$TERM$」的譯文",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossarySearchPlaceholder": {
+    "message": "搜尋原文、譯文或備註…"
+  },
+  "glossarySearchAria": {
+    "message": "搜尋術語"
+  },
+  "glossaryFilterLangAria": {
+    "message": "依目標語言篩選"
+  },
+  "glossaryFilterAllLangs": {
+    "message": "全部語言"
+  },
+  "glossaryFilterOriginAria": {
+    "message": "依來源篩選"
+  },
+  "glossaryFilterAllOrigins": {
+    "message": "全部"
+  },
+  "glossaryOriginManual": {
+    "message": "手動"
+  },
+  "glossaryOriginAuto": {
+    "message": "自動"
+  },
+  "glossaryOriginPack": {
+    "message": "詞包"
+  },
+  "glossaryFilteredEmpty": {
+    "message": "沒有符合的術語"
+  },
+  "glossaryClearFilters": {
+    "message": "清除篩選"
+  },
+  "glossaryTableAria": {
+    "message": "術語表"
+  },
+  "glossarySelectAllAria": {
+    "message": "全選本頁術語"
+  },
+  "glossarySelectRowAria": {
+    "message": "選取 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryColTerm": {
+    "message": "原文"
+  },
+  "glossaryColTarget": {
+    "message": "譯文"
+  },
+  "glossaryColContext": {
+    "message": "領域"
+  },
+  "glossaryColSource": {
+    "message": "來源"
+  },
+  "glossaryColActions": {
+    "message": "操作"
+  },
+  "glossaryClickToEditTitle": {
+    "message": "點擊直接編輯譯文"
+  },
+  "glossaryPaginationAria": {
+    "message": "術語表分頁"
+  },
+  "glossaryPaginationRange": {
+    "message": "第 $START$–$END$ 筆，共 $TOTAL$ 筆",
+    "placeholders": {
+      "start": {
+        "content": "$1",
+        "example": "1"
+      },
+      "end": {
+        "content": "$2",
+        "example": "25"
+      },
+      "total": {
+        "content": "$3",
+        "example": "1,240"
+      }
+    }
+  },
+  "glossaryPaginationEmpty": {
+    "message": "共 0 筆"
+  },
+  "glossaryPaginationPerPageAria": {
+    "message": "每頁筆數"
+  },
+  "glossaryPaginationPerPageOption": {
+    "message": "$COUNT$ 筆/頁",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "25"
+      }
+    }
+  },
+  "glossaryPaginationFirstAria": {
+    "message": "第一頁"
+  },
+  "glossaryPaginationPrevAria": {
+    "message": "上一頁"
+  },
+  "glossaryPaginationNextAria": {
+    "message": "下一頁"
+  },
+  "glossaryPaginationLastAria": {
+    "message": "最後一頁"
+  },
+  "glossaryPaginationPageAria": {
+    "message": "目前頁碼"
+  },
+  "glossaryPaginationOfPages": {
+    "message": "/ $TOTAL$ 頁",
+    "placeholders": {
+      "total": {
+        "content": "$1",
+        "example": "50"
+      }
+    }
+  },
+  "glossaryBulkSelected": {
+    "message": "已選 $COUNT$ 項",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryBulkMove": {
+    "message": "移至領域…"
+  },
+  "glossaryBulkDelete": {
+    "message": "刪除所選"
+  },
+  "glossaryBulkClearSelection": {
+    "message": "取消選取"
+  },
+  "glossaryRenameDialogTitle": {
+    "message": "重新命名領域"
+  },
+  "glossaryRenameDialogDesc": {
+    "message": "原名稱會保留為別名，不會影響後續網頁的自動比對。"
+  },
+  "glossaryRenameInputLabel": {
+    "message": "領域名稱"
+  },
+  "glossaryMergeDialogTitle": {
+    "message": "合併領域"
+  },
+  "glossaryMergeDialogDesc": {
+    "message": "將「$SOURCE$」下的全部術語與別名合併到目標領域。手動編輯的術語始終優先保留。",
+    "placeholders": {
+      "source": {
+        "content": "$1",
+        "example": "WoW"
+      }
+    }
+  },
+  "glossaryMergeTargetLabel": {
+    "message": "合併至"
+  },
+  "glossaryMergeConfirm": {
+    "message": "合併"
+  },
+  "glossaryMoveDialogTitle": {
+    "message": "移動 $COUNT$ 筆術語",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "glossaryMoveDialogDesc": {
+    "message": "選擇一個現有領域，或直接輸入新的領域名稱。"
+  },
+  "glossaryMoveConfirm": {
+    "message": "移動"
+  },
+  "glossaryDeleteTermTitle": {
+    "message": "刪除「$TERM$」？",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryDeleteTermDesc": {
+    "message": "從本機術語表中刪除此詞條。除非你手動重新新增，否則自動查證不會再次寫回。"
+  },
+  "glossaryDeleteTermConfirm": {
+    "message": "刪除術語"
+  },
+  "glossaryDeleteBulkTitle": {
+    "message": "刪除選取的 $COUNT$ 筆術語？",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteBulkDesc": {
+    "message": "從本機術語表中刪除所選詞條，並阻止自動查證重新寫回它們。"
+  },
+  "glossaryDeleteBulkConfirm": {
+    "message": "刪除 $COUNT$ 筆",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryDeleteContextTitle": {
+    "message": "刪除領域「$CONTEXT$」？",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryDeleteContextDesc": {
+    "message": "將永久刪除此領域及其下的全部 $COUNT$ 筆術語。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "glossaryDeleteContextConfirm": {
+    "message": "刪除領域"
+  },
+  "glossaryStatusSaved": {
+    "message": "已儲存「$TERM$」",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedOne": {
+    "message": "已刪除「$TERM$」",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "glossaryStatusDeletedMany": {
+    "message": "已刪除 $COUNT$ 筆術語",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "glossaryStatusMoved": {
+    "message": "已將 $COUNT$ 筆術語移至 $CONTEXT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      },
+      "context": {
+        "content": "$2",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusRenamed": {
+    "message": "已將領域重新命名為 $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusMerged": {
+    "message": "已合併至 $CONTEXT$",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryStatusContextDeleted": {
+    "message": "已刪除領域「$CONTEXT$」",
+    "placeholders": {
+      "context": {
+        "content": "$1",
+        "example": "World of Warcraft"
+      }
+    }
+  },
+  "glossaryValidationRequired": {
+    "message": "請填寫原文與譯文。"
+  },
+  "popupGlossaryTitle": {
+    "message": "本頁術語"
+  },
+  "popupGlossaryAdd": {
+    "message": "+ 新增"
+  },
+  "popupGlossaryManage": {
+    "message": "管理全部"
+  },
+  "popupGlossaryMoreCount": {
+    "message": "在術語表中檢視其餘 $COUNT$ 筆",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "8"
+      }
+    }
+  },
+  "popupGlossaryUpdated": {
+    "message": "術語已更新"
+  },
+  "popupGlossaryRetranslate": {
+    "message": "重新翻譯"
+  },
+  "popupGlossaryEditAria": {
+    "message": "編輯 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
+  },
+  "popupGlossaryDeleteAria": {
+    "message": "刪除 $TERM$",
+    "placeholders": {
+      "term": {
+        "content": "$1",
+        "example": "Forever"
+      }
+    }
   }
 }
