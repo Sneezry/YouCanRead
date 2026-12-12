@@ -23,7 +23,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| **三阶段上下文翻译** | 提取可见页面结构 → 联网核实专有名词与领域术语（Wikidata / Wikipedia / DuckDuckGo）→ 按视口优先分批翻译。 |
+| **三阶段上下文翻译** | 提取可见页面结构 → 联网核实专有名词与领域术语（知识库与网页检索服务）→ 按视口优先分批翻译。 |
 | **不破坏网页排版** | 仅原地修改 `Text.nodeValue`、`placeholder` 与 `document.title`；通过 `<tN>` 槽位保留 `<a>`、`<strong>`、`<em>`，自动跳过代码块、`<kbd>`、数学公式、可编辑区域与图标字体。 |
 | **无感进度与统一动效** | 统一蓝紫渐变：视口顶部 2px 进度条、标签页 Favicon 环形进度、按标签页隔离的角标与 Popup、灯带式雷达扫描与专有名词高亮——全部隔离在闭源 Shadow DOM 中，零 `chrome.notifications`。 |
 | **原生 GitHub 登录** | 采用 OAuth Device Flow（`read:user`），直连 GitHub Copilot（兼容 `/chat/completions` 与 `/responses`）或 GitHub Models，无需本地代理或手填 API Key。 |
@@ -66,7 +66,7 @@ bun run build
 
 ```mermaid
 flowchart LR
-  A["1. DOM 提取与切块\n原地文本与 <tN> 槽位\n+ 灯带式雷达扫描"] --> B["2. 上下文与术语核查\n页面摘要 + Wikidata / Wiki / DDG\n+ 页内专有名词高亮"]
+  A["1. DOM 提取与切块\n原地文本与 <tN> 槽位\n+ 灯带式雷达扫描"] --> B["2. 上下文与术语核查\n页面摘要 + 知识库与网页检索\n+ 页内专有名词高亮"]
   B --> C["3. 分批翻译与复用\n首屏优先 + KV Cache 优化\n+ 三层身份与容量 LRU 缓存"]
 ```
 
@@ -106,7 +106,8 @@ bun run package     # 校验 MV3 manifest 并打包确定性 release/*.zip 与 .
 
 ## 隐私与安全
 
-- **无自建后端与遥测**：仅在你主动触发翻译时，将当前页面文本直接发送至 GitHub Copilot / GitHub Models（以及专有名词检索词至 Wikidata / Wikipedia / DuckDuckGo）。
+- **无自建后端与遥测**：你主动触发翻译时，页面文本会从浏览器直接发送至你选择的 GitHub Copilot 或 GitHub Models 服务。
+- **术语查询**：YouCanRead 可能向 Firecrawl、Parallel、Exa、DuckDuckGo、Wikidata 或 Wikipedia 发送从网页提取的搜索词，以及用于区分词义的简短上下文。
 - 权限与数据流完整说明：[`PRIVACY.md`](PRIVACY.md)
 - 安全边界与漏洞反馈：[`SECURITY.md`](SECURITY.md)
 

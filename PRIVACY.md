@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Last updated: December 6, 2026*
+*Last updated: December 12, 2026*
 
 YouCanRead is a client-side browser extension. It does not operate a backend server, collect analytics, sell data, or track your browsing history.
 
@@ -12,8 +12,10 @@ YouCanRead only reads page text **when you explicitly trigger translation** on a
 | --- | --- | --- | --- |
 | GitHub OAuth token & profile (`login`, `name`, `avatarUrl`) | `https://github.com/*`, `https://api.github.com/*` | Authenticate with your GitHub account via OAuth Device Flow (`read:user` scope) | Stored locally in `chrome.storage.local` until you sign out or uninstall the extension |
 | Visible page text, title, headings, placeholders | `https://*.githubcopilot.com/*` or `https://models.github.ai/*` | Context analysis and translation using your selected GitHub Copilot / GitHub Models LLM | Sent directly from your browser to GitHub's API; never proxied through third-party YouCanRead servers |
-| Proper-noun & terminology candidates extracted from the active page | `https://www.wikidata.org/*`, `https://*.wikipedia.org/*`, `https://html.duckduckgo.com/*` | Look up official localized names for proper nouns, games, characters, or technical terms | Ephemeral lookup requests during context analysis |
+| Search terms derived from the page (such as names and technical terms); depending on the request, a short hint to distinguish meanings, the target language, or preferred source domains | Firecrawl (`mcp.firecrawl.dev`), Parallel (`mcp.parallel.ai`), Exa (`mcp.exa.ai`), DuckDuckGo (`html.duckduckgo.com`), Wikidata (`www.wikidata.org`), or Wikipedia (`*.wikipedia.org`) | Check established translations for names and technical terms | Third-party providers handle requests under their own privacy policies |
 | Cached translations, page briefs, glossaries, and token usage counters | Local browser storage only (`chrome.storage.local` / `chrome.storage.session` / IndexedDB) | Instant translation reuse, cost control, and personal usage visibility | Kept locally within your chosen cache size cap (default 50 MB); clearable anytime in Settings / Usage |
+
+Terminology lookup requests are sent directly from your browser and do not include the full page text or your GitHub sign-in token. The visible page text used for translation is sent separately to the GitHub Copilot or GitHub Models service you select.
 
 ## Browser Permissions Explained
 

@@ -23,7 +23,7 @@ Most browser translation extensions break modern web layouts, mistranslate domai
 
 | Capability | What it does |
 | --- | --- |
-| **3-Stage Context-Aware Translation** | Extracts visible page structure → resolves domain terms & proper nouns via Wikidata / Wikipedia / DuckDuckGo → translates in viewport-prioritized batches. |
+| **3-Stage Context-Aware Translation** | Extracts visible page structure → resolves domain terms & proper nouns via knowledge bases and web search providers → translates in viewport-prioritized batches. |
 | **Zero Layout Shift** | Mutates only `Text.nodeValue`, `placeholder`, and `document.title` in place. Preserves `<a>`, `<strong>`, `<em>` via `<tN>` slots and skips code blocks, `<kbd>`, math, editable areas, and icon fonts. |
 | **Non-Intrusive Progress & Visuals** | Animated blue-purple 2px top viewport bar, dynamic tab favicon ring, per-tab action badge + popup, localized light-strip radar scan, and on-page term highlights—all isolated in closed Shadow DOM with zero `chrome.notifications`. |
 | **Direct GitHub Login** | Uses GitHub OAuth Device Flow (`read:user`) directly with GitHub Copilot (`/chat/completions` & `/responses`) or GitHub Models. No local proxy or manual API keys. |
@@ -66,7 +66,7 @@ Load the generated `dist/` folder via **Load unpacked** in `chrome://extensions/
 
 ```mermaid
 flowchart LR
-  A["1. DOM Extraction\nIn-place text & <tN> slots\n+ light-strip radar scan"] --> B["2. Context & Terms\nPage brief + Wikidata / Wiki / DDG\n+ on-page term highlights"]
+  A["1. DOM Extraction\nIn-place text & <tN> slots\n+ light-strip radar scan"] --> B["2. Context & Terms\nPage brief + knowledge bases & web search\n+ on-page term highlights"]
   B --> C["3. Batched Translation\nViewport-first + KV cache hints\n+ 3-tier identity & LRU cache"]
 ```
 
@@ -106,7 +106,8 @@ bun run package     # Validate MV3 manifest & create deterministic release/*.zip
 
 ## Privacy & Security
 
-- **No YouCanRead backend or telemetry:** Page text is sent directly from your browser to GitHub Copilot / GitHub Models (and proper-noun candidates to Wikidata/Wikipedia/DuckDuckGo) only when you explicitly trigger translation.
+- **No YouCanRead backend or telemetry:** When you request a translation, page text is sent directly from your browser to your selected GitHub Copilot or GitHub Models service.
+- **Terminology lookup:** YouCanRead may send page-derived search terms and a short hint to clarify their meaning to Firecrawl, Parallel, Exa, DuckDuckGo, Wikidata, or Wikipedia.
 - Full permission & data-flow breakdown: [`PRIVACY.md`](PRIVACY.md)
 - Vulnerability reporting & security controls: [`SECURITY.md`](SECURITY.md)
 
