@@ -13,7 +13,7 @@ import {
   sendRuntimeMessage,
   ServiceWorkerKeepalive
 } from "../src/shared/runtimeMessaging.js";
-import type { TranslationBrief } from "../src/shared/types.js";
+import type { BackgroundRequest, TranslationBrief } from "../src/shared/types.js";
 
 const origChrome = (globalThis as any).chrome;
 const origMutationObserver = (globalThis as any).MutationObserver;
@@ -277,8 +277,11 @@ describe("ServiceWorkerKeepalive port lifecycle", () => {
   });
 });
 
-describe("PageTranslationController observer sharing, transport recovery, SPA brief recovery & dynamic budget", () => {
-  function setupMinimalDom(opts: { sendMessage: (req: any) => Promise<any> }) {
+describe("PageTranslationController", () => {
+  function setupMinimalDom(opts: {
+    sendMessage: (req: BackgroundRequest) => Promise<any>;
+    visibilityState?: DocumentVisibilityState;
+  }) {
     const observerInstances: Array<{
       observed: Node[];
       disconnected: boolean;
@@ -312,7 +315,7 @@ describe("PageTranslationController observer sharing, transport recovery, SPA br
     (globalThis as any).window = fakeWindow;
     (globalThis as any).location = fakeWindow.location;
     (globalThis as any).document = {
-      visibilityState: "visible",
+      visibilityState: opts.visibilityState ?? "visible",
       title: "SipsTea",
       body: { nodeType: 1, isConnected: true },
       documentElement: { nodeType: 1, isConnected: true, lang: "en" },
@@ -333,6 +336,311 @@ describe("PageTranslationController observer sharing, transport recovery, SPA br
 
     return { observerInstances };
   }
+
+  const brief: TranslationBrief = {
+    summary: "Test",
+    domain: "general",
+    tone: "neutral",
+    glossary: [],
+    styleGuide: ""
+  };
+
+  function makeFakeBlock(id: string, text: string): ExtractedTextBlock {
+    const textNode = {
+      nodeType: 3,
+      nodeValue: text,
+      parentElement: null,
+      isConnected: true,
+      getRootNode: () => document
+    } as unknown as Text;
+    const container = {
+      nodeType: 1,
+      tagName: "P",
+      id: "",
+      classList: [],
+      children: [],
+      childNodes: [textNode],
+      parentElement: null,
+      isConnected: true,
+      contains: (node: Node) => node === textNode,
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ top: 100, bottom: 130, width: 300, height: 30 })
+    } as unknown as Element;
+    return {
+      id,
+      container,
+      nodes: [textNode],
+      serializedText: text,
+      plainText: text,
+      role: "paragraph",
+      hasSlots: false,
+      slotCount: 1,
+      contextHint: ""
+    };
+  }
+
+  it("dispatches the initial and later batches without waiting for a hidden tab to become visible", async () => {
+    const dispatched: string[][] = [];
+    setupMinimalDom({
+      visibilityState: "hidden",
+      sendMessage: async (request) => {
+        if (request.type === "TRANSLATE_BATCH") {
+          const ids = request.payload.items.map((item) => item.id);
+          dispatched.push(ids);
+          return { ok: true, data: Object.fromEntries(ids.map((id) => [id, `译文 ${id}`])) };
+        }
+        return { ok: true, data: {} };
+      }
+    });
+
+    const controller = new PageTranslationController() as any;
+    const blocks = Array.from({ length: 12 }, (_, i) =>
+      makeFakeBlock(`b${i}`, `This paragraph describes topic ${String.fromCharCode(65 + i)}.`)
+    );
+    await controller.processBlocks(blocks, "hidden-session", "zh-CN", brief, controller.runToken);
+
+    expect(dispatched).toEqual([blocks.slice(0, 10).map((b) => b.id), ["b10", "b11"]]);
+    expect(blocks[11]!.nodes[0]!.nodeValue).toBe("译文 b11");
+  });
+
+  it("waits for queued work before sounding and sounds again when later work is complete", async () => {
+    const reports: Extract<BackgroundRequest, { type: "REPORT_TAB_PROGRESS" }>[] = [];
+    const indicatorStatuses: string[] = [];
+    let markBatchStarted!: () => void;
+    let releaseBatch!: () => void;
+    const batchStarted = new Promise<void>((resolve) => { markBatchStarted = resolve; });
+    const batchHeld = new Promise<void>((resolve) => { releaseBatch = resolve; });
+
+    setupMinimalDom({
+      visibilityState: "hidden",
+      sendMessage: async (request) => {
+        if (request.type === "REPORT_TAB_PROGRESS") reports.push(request);
+        if (request.type === "TRANSLATE_BATCH") {
+          markBatchStarted();
+          await batchHeld;
+          return {
+            ok: true,
+            data: Object.fromEntries(request.payload.items.map((item) => [item.id, "译文"]))
+          };
+        }
+        return { ok: true, data: {} };
+      }
+    });
+
+    const controller = new PageTranslationController() as any;
+    controller.progressIndicator.update = (update: { status: string }) => {
+      indicatorStatuses.push(update.status);
+    };
+    controller.overlay.addBlocks = () => {};
+    controller.overlay.complete = () => {};
+    controller.state = "translated";
+    controller.activeLanguage = "zh-CN";
+    controller.activeSessionId = "hidden-session";
+    controller.activeBrief = brief;
+    const deferred = makeFakeBlock("deferred", "Far-offscreen content awaiting a scroll.");
+    controller.deferredByContainer.set(deferred.container, [deferred]);
+    controller.pendingLazyBlocks.add(makeFakeBlock("first", "First requested section."));
+    controller.recordCompletion("hidden-session");
+    expect(reports).toEqual([]);
+    expect(indicatorStatuses).toEqual([]);
+
+    const lazyPass = controller.flushLazyBlocks();
+    try {
+      await batchStarted;
+      controller.recordCompletion("overlapping-pass", "statusPartialFailure");
+      expect(reports.every((report) => report.status === "progress")).toBe(true);
+      expect(indicatorStatuses).not.toContain("done");
+      expect(indicatorStatuses).not.toContain("warning");
+    } finally {
+      releaseBatch();
+      await lazyPass;
+    }
+
+    const completions = () => reports.filter((report) => report.status !== "progress");
+    expect(completions()).toHaveLength(1);
+    expect(completions()[0]).toMatchObject({ status: "warning", playCompletionSound: true });
+    expect(indicatorStatuses.at(-1)).toBe("warning");
+
+    controller.pendingLazyBlocks.add(makeFakeBlock("later", "Another section after scrolling."));
+    await controller.flushLazyBlocks();
+    expect(completions()).toHaveLength(2);
+    expect(completions()[1]).toMatchObject({ status: "done", playCompletionSound: true });
+    expect(indicatorStatuses.at(-1)).toBe("done");
+  });
+
+  it("does not request a completion sound for a dynamic budget warning alone", async () => {
+    const reports: Extract<BackgroundRequest, { type: "REPORT_TAB_PROGRESS" }>[] = [];
+    setupMinimalDom({
+      sendMessage: async (request) => {
+        if (request.type === "REPORT_TAB_PROGRESS") reports.push(request);
+        return { ok: true };
+      }
+    });
+
+    const controller = new PageTranslationController() as any;
+    controller.progressIndicator.update = () => {};
+    controller.overlay.complete = () => {};
+    controller.state = "translated";
+    controller.activeLanguage = "zh-CN";
+    controller.activeSessionId = "budget-session";
+    controller.dynamicBlocksUsed = DYNAMIC_MAX_BLOCKS_PER_ROUTE;
+    controller.pendingDynamicRoots.add(makeFakeBlock("over-budget", "Untranslated content.").container);
+
+    await controller.flushDynamicTranslations();
+
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.status).toBe("warning");
+    expect(reports[0]?.playCompletionSound).toBeUndefined();
+  });
+
+  it("contains synchronous extension invalidation while sending completion and clearing the page", async () => {
+    const signals: BackgroundRequest["type"][] = [];
+    setupMinimalDom({
+      sendMessage: (request) => {
+        signals.push(request.type);
+        throw new Error("Extension context invalidated.");
+      }
+    });
+    const controller = new PageTranslationController() as any;
+    controller.progressIndicator.update = () => {};
+    controller.overlay.complete = () => {};
+    controller.state = "translated";
+    controller.activeSessionId = "old-session";
+
+    expect(() => controller.recordCompletion("old-session")).not.toThrow();
+    expect(() => controller.cancelActiveSession()).not.toThrow();
+    expect(() => controller.restoreAll()).not.toThrow();
+    await Bun.sleep(0);
+    expect(signals).toEqual(["REPORT_TAB_PROGRESS", "ABORT_SESSION", "CLEAR_TAB_PROGRESS"]);
+  });
+
+  function prepareFailedRetries(blocks: ExtractedTextBlock[]) {
+    const controller = new PageTranslationController() as any;
+    controller.progressIndicator.update = () => {};
+    controller.overlay.ensureMounted = () => {};
+    controller.overlay.complete = () => {};
+    controller.state = "translated";
+    controller.activeLanguage = "zh-CN";
+    controller.activeSessionId = "retry-session";
+    controller.activeBrief = brief;
+    controller.overlay.addBlocks(blocks, "failed");
+    for (const block of blocks) {
+      for (const node of block.nodes) controller.handledNodes.add(node);
+    }
+    return {
+      controller,
+      retry: (block: ExtractedTextBlock): Promise<void> => {
+        const failed = controller.overlay.tracked.get(block.id);
+        return controller.retryFailedBlock(block, () => controller.overlay.isCurrentSource(failed));
+      }
+    };
+  }
+
+  it("retries only the clicked block, coalesces repeated clicks, and waits before reporting completion", async () => {
+    const dispatched: string[][] = [];
+    const reports: Extract<BackgroundRequest, { type: "REPORT_TAB_PROGRESS" }>[] = [];
+    const started = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    setupMinimalDom({
+      sendMessage: async (request) => {
+        if (request.type === "REPORT_TAB_PROGRESS") reports.push(request);
+        if (request.type === "TRANSLATE_BATCH") {
+          const ids = request.payload.items.map((item) => item.id);
+          dispatched.push(ids);
+          started.resolve();
+          await held.promise;
+          return { ok: true, data: Object.fromEntries(ids.map((id) => [id, "译文"])) };
+        }
+        return { ok: true, data: {} };
+      }
+    });
+
+    const first = makeFakeBlock("first", "First failed text.");
+    const second = makeFakeBlock("second", "Another failed text.");
+    const { controller, retry } = prepareFailedRetries([first, second]);
+    const pending = retry(first);
+    try {
+      await started.promise;
+      await retry(first);
+      controller.recordCompletion("overlapping-pass", "statusPartialFailure");
+      expect(dispatched).toEqual([["first"]]);
+      expect(reports.map((report) => report.status)).toEqual(["progress"]);
+    } finally {
+      held.resolve();
+      await pending;
+    }
+    expect(first.nodes[0]!.nodeValue).toBe("译文");
+    expect(second.nodes[0]!.nodeValue).toBe("Another failed text.");
+    expect(reports.at(-1)).toMatchObject({ status: "warning", playCompletionSound: true });
+
+    await retry(second);
+    expect(dispatched).toEqual([["first"], ["second"]]);
+    expect(reports.at(-1)).toMatchObject({ status: "done", playCompletionSound: true });
+    expect(controller.overlay.hasFailedBlocks()).toBe(false);
+  });
+
+  it("keeps a failed retry clickable after transport errors and model omissions", async () => {
+    const reports: Extract<BackgroundRequest, { type: "REPORT_TAB_PROGRESS" }>[] = [];
+    let attempts = 0;
+    setupMinimalDom({
+      sendMessage: async (request) => {
+        if (request.type === "REPORT_TAB_PROGRESS") reports.push(request);
+        if (request.type === "TRANSLATE_BATCH") {
+          attempts++;
+          if (attempts === 1) throw new Error("Extension context invalidated.");
+          return { ok: true, data: attempts === 2 ? {} : { failed: "译文" } };
+        }
+        return { ok: true, data: {} };
+      }
+    });
+
+    const block = makeFakeBlock("failed", "Please retry this text.");
+    const { controller, retry } = prepareFailedRetries([block]);
+
+    await retry(block);
+    expect(attempts).toBe(1);
+    expect(reports.at(-1)?.status).toBe("error");
+    expect(controller.overlay.hasFailedBlocks()).toBe(true);
+
+    await retry(block);
+    expect(attempts).toBe(2);
+    expect(reports.at(-1)?.status).toBe("warning");
+    expect(reports.at(-1)?.playCompletionSound).toBeUndefined();
+    expect(controller.overlay.hasFailedBlocks()).toBe(true);
+
+    await retry(block);
+    expect(block.nodes[0]!.nodeValue).toBe("译文");
+    expect(controller.overlay.hasFailedBlocks()).toBe(false);
+  });
+
+  it("does not apply an in-flight retry after the failed text changes", async () => {
+    const started = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    setupMinimalDom({
+      sendMessage: async (request) => {
+        if (request.type === "TRANSLATE_BATCH") {
+          started.resolve();
+          await held.promise;
+          return { ok: true, data: { changed: "旧译文" } };
+        }
+        return { ok: true, data: {} };
+      }
+    });
+
+    const block = makeFakeBlock("changed", "Text before the page update.");
+    const { controller, retry } = prepareFailedRetries([block]);
+    const pending = retry(block);
+    await started.promise;
+    const node = block.nodes[0]!;
+    node.nodeValue = "Updated by the page.";
+    controller.handledNodes.delete(node);
+    held.resolve();
+    await pending;
+
+    expect(node.nodeValue).toBe("Updated by the page.");
+    expect(controller.handledNodes.has(node)).toBe(false);
+    expect(controller.overlay.hasFailedBlocks()).toBe(false);
+  });
 
   it("reuses a single MutationObserver across document.body and 50 ShadowRoots and skips detached roots", () => {
     const { observerInstances } = setupMinimalDom({
@@ -378,40 +686,6 @@ describe("PageTranslationController observer sharing, transport recovery, SPA br
     controller.state = "translated";
     controller.activeLanguage = "zh-CN";
     controller.activeSessionId = "sess-1";
-    const brief: TranslationBrief = {
-      summary: "Test",
-      domain: "general",
-      tone: "neutral",
-      glossary: [],
-      styleGuide: ""
-    };
-
-    const makeFakeBlock = (id: string, text: string): ExtractedTextBlock => {
-      const textNode = { nodeType: 3, nodeValue: text, parentElement: null } as unknown as Text;
-      const container = {
-        nodeType: 1,
-        tagName: "P",
-        id: "",
-        classList: [],
-        children: [],
-        childNodes: [textNode],
-        parentElement: null,
-        isConnected: true,
-        getAttribute: () => null,
-        getBoundingClientRect: () => ({ top: 100, bottom: 130, width: 300, height: 30 })
-      } as unknown as Element;
-      return {
-        id,
-        container,
-        nodes: [textNode],
-        serializedText: text,
-        plainText: text,
-        role: "paragraph",
-        hasSlots: false,
-        slotCount: 1,
-        contextHint: ""
-      };
-    };
 
     const blocks = [
       makeFakeBlock("b1", "First paragraph on the page."),

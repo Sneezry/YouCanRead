@@ -1,0 +1,15 @@
+YouCanRead translation sound cues
+
+Completion: "Menu_Beep_Accept_Soft" by Liecio on Pixabay:
+https://pixabay.com/sound-effects/film-special-effects-menu-beep-accept-soft-533780/
+
+Progress: "Menu Select Sound" by Soundscapes55 (Freesound), uploaded to
+Pixabay by freesound_community:
+https://pixabay.com/sound-effects/film-special-effects-menu-select-sound-100466/
+
+Pixabay Content License: https://pixabay.com/service/license-summary/
+
+The original recordings are not bundled. YouCanRead incorporates a trimmed,
+level-adjusted beep and six level-adjusted wheel ticks with new spacing as UI
+feedback. These audio elements are not covered by the project's MIT license
+and are not offered for standalone redistribution.

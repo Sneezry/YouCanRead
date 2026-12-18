@@ -57,6 +57,18 @@ declare namespace chrome {
     function getPlatformInfo(callback: (platformInfo: { os: string; arch: string }) => void): void;
     function openOptionsPage(): Promise<void>;
     function getURL(path: string): string;
+    function getContexts(filter: {
+      contextTypes: ["OFFSCREEN_DOCUMENT"];
+      documentUrls: string[];
+    }): Promise<{ contextType: "OFFSCREEN_DOCUMENT"; documentUrl?: string }[]>;
+  }
+
+  namespace offscreen {
+    function createDocument(parameters: {
+      url: string;
+      reasons: ["AUDIO_PLAYBACK"];
+      justification: string;
+    }): Promise<void>;
   }
 
   namespace storage {

@@ -37,6 +37,7 @@ import {
   STYLE_CACHE_BEHAVIORS,
   TRANSLATION_STYLES
 } from "../shared/translationStyle.js";
+import { playTranslationSound } from "../shared/translationSound.js";
 import type {
   BackgroundRequest,
   CacheDomainsSnapshot,
@@ -119,6 +120,14 @@ const styleCacheBehaviorHintEl = document.getElementById(
 const styleCacheBehaviorStatusEl = document.getElementById(
   "style-cache-behavior-status"
 ) as HTMLParagraphElement;
+
+const soundControls = (["completion", "progress"] as const).map((sound) => ({
+  sound,
+  setting: `${sound}SoundEnabled` as const,
+  toggle: document.getElementById(`${sound}-sound`) as HTMLInputElement,
+  preview: document.getElementById(`preview-${sound}-sound`) as HTMLButtonElement,
+  status: document.getElementById(`${sound}-sound-status`) as HTMLParagraphElement
+}));
 
 const selectCacheLimitEl = document.getElementById("select-cache-limit") as HTMLSelectElement;
 const cacheUsageSummaryEl = document.getElementById("cache-usage-summary") as HTMLSpanElement;
@@ -441,6 +450,10 @@ function renderSettings(settings: ExtensionSettings, deviceState?: DeviceFlowSta
   renderLanguageOptions(settings.targetLanguage);
   renderStyleOptions(settings.translationStyle);
   renderStyleCacheBehaviorOptions(settings.styleCacheBehavior);
+  for (const { setting, toggle } of soundControls) {
+    toggle.checked = settings[setting];
+    toggle.disabled = false;
+  }
   renderCacheLimitOptions(settings.cacheMaxSizeMb);
 
   const effectiveDeviceState = deviceState ?? currentDeviceState;
@@ -719,6 +732,35 @@ selectStyleCacheBehaviorEl.addEventListener("change", () => {
     }
   })();
 });
+
+for (const { sound, setting, toggle, preview, status } of soundControls) {
+  preview.addEventListener("click", async () => {
+    preview.disabled = true;
+    showStatus(status, "");
+    try {
+      await playTranslationSound(sound);
+    } catch (error) {
+      console.warn("YouCanRead could not preview translation audio:", error);
+      showStatus(status, t("optionsSoundPreviewError"), "error");
+    } finally {
+      preview.disabled = false;
+    }
+  });
+
+  toggle.addEventListener("change", async () => {
+    toggle.disabled = true;
+    try {
+      const next = await saveSettings({ [setting]: toggle.checked });
+      toggle.checked = next[setting];
+      showStatus(status, "");
+    } catch (error) {
+      toggle.checked = (lastRenderedSettings ?? DEFAULT_SETTINGS)[setting];
+      showStatus(status, error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+}
 
 selectCacheLimitEl.addEventListener("change", () => {
   void (async () => {

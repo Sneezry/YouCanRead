@@ -87,6 +87,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   targetLanguage: DEFAULT_TARGET_LANGUAGE,
   translationStyle: DEFAULT_TRANSLATION_STYLE,
   styleCacheBehavior: DEFAULT_STYLE_CACHE_BEHAVIOR,
+  completionSoundEnabled: true,
+  progressSoundEnabled: false,
   cachedModels: [],
   cacheMaxSizeMb: DEFAULT_CACHE_MAX_SIZE_MB
 };
@@ -102,6 +104,8 @@ export async function getSettings(): Promise<ExtensionSettings> {
       : resolveDefaultTargetLanguage(),
     translationStyle: normalizeTranslationStyle(stored?.translationStyle),
     styleCacheBehavior: normalizeStyleCacheBehavior(stored?.styleCacheBehavior),
+    completionSoundEnabled: stored?.completionSoundEnabled !== false,
+    progressSoundEnabled: stored?.progressSoundEnabled === true,
     cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
     cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
   };
@@ -123,6 +127,8 @@ export async function ensureInitialSettings(): Promise<ExtensionSettings> {
     targetLanguage: resolveDefaultTargetLanguage(),
     translationStyle: normalizeTranslationStyle(stored?.translationStyle),
     styleCacheBehavior: normalizeStyleCacheBehavior(stored?.styleCacheBehavior),
+    completionSoundEnabled: stored?.completionSoundEnabled !== false,
+    progressSoundEnabled: stored?.progressSoundEnabled === true,
     cachedModels: Array.isArray(stored?.cachedModels) ? stored.cachedModels : [],
     cacheMaxSizeMb: normalizeCacheMaxSizeMb(stored?.cacheMaxSizeMb)
   };

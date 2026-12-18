@@ -41,6 +41,8 @@ export interface ExtensionSettings {
   targetLanguage: string;
   translationStyle: TranslationStyle;
   styleCacheBehavior: StyleCacheBehavior;
+  completionSoundEnabled: boolean;
+  progressSoundEnabled: boolean;
   cachedModels: ModelOption[];
   cacheMaxSizeMb: number;
 }
@@ -581,6 +583,7 @@ export type BackgroundRequest =
       targetLanguage?: string;
       targetLanguageLabel?: string;
       pageState?: PageTranslationState;
+      playCompletionSound?: boolean;
     }
   | {
       type: "CLEAR_TAB_PROGRESS";
@@ -663,6 +666,14 @@ export interface TabProgressState {
 }
 
 export type ContextProgressStage = "analyzing" | "searching" | "refining";
+
+export type TranslationSound = "completion" | "progress";
+
+export interface TranslationSoundMessage {
+  type: "TRANSLATION_SOUND";
+  action: TranslationSound | "stop-progress";
+  tabId: number;
+}
 
 export type ContentMessage =
   | {

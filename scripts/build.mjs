@@ -35,6 +35,7 @@ async function buildWithBun() {
     { entry: "src/cache/index.ts", name: "cache.js", format: "esm" },
     { entry: "src/usage/index.ts", name: "usage.js", format: "esm" },
     { entry: "src/popup/index.ts", name: "popup.js", format: "esm" },
+    { entry: "src/offscreen/translationSound.ts", name: "translation-sound.js", format: "esm" },
     { entry: "src/content/index.ts", name: "content.js", format: "iife" }
   ];
 
@@ -111,6 +112,12 @@ async function buildWithEsbuild() {
       ...commonOptions,
       entryPoints: [path.join(rootDir, "src/popup/index.ts")],
       outfile: path.join(distDir, "popup.js"),
+      format: "esm"
+    },
+    {
+      ...commonOptions,
+      entryPoints: [path.join(rootDir, "src/offscreen/translationSound.ts")],
+      outfile: path.join(distDir, "translation-sound.js"),
       format: "esm"
     }
   ];

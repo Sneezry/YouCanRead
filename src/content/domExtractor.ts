@@ -94,6 +94,7 @@ export interface ExtractedTextBlock {
   id: string;
   container: Element;
   nodes: Text[];
+  sourceNodeValues?: readonly string[];
   serializedText: string;
   plainText: string;
   role: TextBlockRole;
@@ -339,6 +340,7 @@ function serializeInlineRun(
     id: blockId,
     container,
     nodes: textNodes,
+    sourceNodeValues: textNodes.map((node) => node.nodeValue ?? ""),
     serializedText,
     plainText,
     role: classifyRole(container),
@@ -630,6 +632,7 @@ export function splitBlockIntoSingleNodeBlocks(
       id: `${block.id}_n${idx}`,
       container: block.container,
       nodes: [node],
+      sourceNodeValues: [raw],
       serializedText: trimmed,
       plainText: trimmed,
       role: block.role,

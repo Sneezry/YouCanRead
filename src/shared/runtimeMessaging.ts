@@ -1,3 +1,4 @@
+import { isExtensionContextInvalidation } from "./extensionContext.js";
 import { t } from "./i18n.js";
 import type { BackgroundRequest, BackgroundResponse } from "./types.js";
 
@@ -31,7 +32,6 @@ export interface SendRuntimeMessageOptions {
   isContextValid?: () => boolean;
 }
 
-const CONTEXT_INVALIDATED_RE = /Extension context invalidated/i;
 const TRANSIENT_DISCONNECT_RE =
   /message port closed|message channel closed|Receiving end does not exist|Could not establish connection|back\/forward cache|Service worker/i;
 
@@ -45,14 +45,14 @@ export function classifyTransportError(error: unknown): BackgroundTransportError
   if (error instanceof BackgroundTransportError) {
     return error;
   }
-  const msg = error instanceof Error ? error.message : String(error ?? "");
-  if (CONTEXT_INVALIDATED_RE.test(msg)) {
+  if (isExtensionContextInvalidation(error)) {
     return new BackgroundTransportError(
       t("errorExtensionReloaded"),
       "context_invalidated",
       false
     );
   }
+  const msg = error instanceof Error ? error.message : String(error ?? "");
   if (TRANSIENT_DISCONNECT_RE.test(msg)) {
     return new BackgroundTransportError(
       t("errorBackgroundDisconnected"),
