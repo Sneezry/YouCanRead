@@ -3,6 +3,7 @@ import type { ExtractedTextBlock } from "./domExtractor.js";
 import {
   clipRect,
   computeComposedNodeClipBounds,
+  getComposedParent,
   isTextNodeVisuallyHidden,
   toRectBox,
   type RectBox
@@ -22,6 +23,7 @@ interface TrackedBlock {
   state: OverlayBlockState;
   stateChangedAt: number;
   inShadowDom: boolean;
+  sourceNodeValues: readonly string[];
 }
 
 interface HighlightRegistryLike {
@@ -38,6 +40,9 @@ const RADAR_LEAD_PX = 28;
 const STAGE_CROSSFADE_MS = 220;
 const MAX_TERM_HIGHLIGHT_RECTS = 64;
 const MAX_FONT_METRICS_CACHE = 256;
+const RETRY_CLICK_EXCLUSIONS =
+  "a[href], button, input, select, textarea, label, summary, [onclick], [contenteditable]:not([contenteditable='false']), " +
+  "[role='button'], [role='link'], [role='menuitem'], [tabindex]:not([tabindex='-1'])";
 const HIGHLIGHT_NAMES = [
   "ycr-analyzing",
   "ycr-queued",
@@ -544,7 +549,8 @@ export function measureBlockLineRects(
   block: ExtractedTextBlock,
   viewportWidth: number,
   viewportHeight: number,
-  measureCtx?: CanvasRenderingContext2D | null
+  measureCtx?: CanvasRenderingContext2D | null,
+  retryTarget?: Element
 ): RectBox[] {
   if (!block.container.isConnected) return [];
 
@@ -556,6 +562,12 @@ export function measureBlockLineRects(
 
   for (const node of block.nodes) {
     if (!node.isConnected || !node.nodeValue || !node.nodeValue.trim()) continue;
+    if (retryTarget) {
+      // Do not hit through another element covering this text, including under a shadow host.
+      let parent = getComposedParent(node);
+      while (parent && parent !== retryTarget) parent = getComposedParent(parent);
+      if (!parent) continue;
+    }
 
     const parentKey = node.parentElement ?? null;
     const slotKey = (node as Text & { assignedSlot?: HTMLSlotElement | null }).assignedSlot ?? null;
@@ -591,7 +603,12 @@ export function measureBlockLineRects(
         const r = clientRects[i]!;
         if (r.width < 1 || r.height < 1) continue;
         const rawBox = toRectBox(r);
-        const aligned = metrics ? alignRectToCapBaseline(rawBox, metrics, hasCjk) : rawBox;
+        let aligned = metrics ? alignRectToCapBaseline(rawBox, metrics, hasCjk) : rawBox;
+        if (retryTarget) {
+          const top = Math.max(aligned.top, aligned.bottom - 8);
+          const bottom = Math.min(rawBox.bottom, aligned.bottom + 5);
+          aligned = { ...aligned, top, bottom, height: bottom - top };
+        }
         const clipped = clipRect(aligned, clip);
         if (clipped && clipped.width >= 2 && clipped.height >= 2) {
           rawRects.push(clipped);
@@ -602,7 +619,7 @@ export function measureBlockLineRects(
     }
   }
 
-  return mergeLineRects(rawRects);
+  return retryTarget ? rawRects : mergeLineRects(rawRects);
 }
 
 function getHighlighterBox(r: RectBox): {
@@ -1244,6 +1261,7 @@ export class TranslationOverlay {
   private finishTimer: ReturnType<typeof setTimeout> | null = null;
   private highlightsDirty = false;
   private highlightSyncScheduled = false;
+  private retryClickAttached = false;
   private isDark = false;
   private isReducedMotion = false;
   private useNativeHighlights = false;
@@ -1257,6 +1275,72 @@ export class TranslationOverlay {
   private readonly onViewportChange = () => {
     this.scheduleFrame();
   };
+
+  constructor(
+    private readonly onRetryBlock?: (block: ExtractedTextBlock, isCurrent: () => boolean) => void
+  ) {}
+
+  private isCurrentSource({ block, sourceNodeValues }: TrackedBlock): boolean {
+    return block.container.isConnected &&
+      block.nodes.every((node, index) =>
+        block.container.contains(node) && node.nodeValue === sourceNodeValues[index]
+      );
+  }
+
+  private readonly onRetryClick = (event: MouseEvent): void => {
+    if (
+      !this.onRetryBlock ||
+      !event.isTrusted ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.detail !== 1 ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    ) {
+      return;
+    }
+
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed) return;
+
+    const elements = event.composedPath().filter((target): target is Element => target instanceof Element);
+    const target = elements[0];
+    if (!target || elements.some((el) => el.matches(RETRY_CLICK_EXCLUSIONS))) return;
+
+    // Hit-test the underline without adding a DOM layer that captures pointer or selection events.
+    let viewport: CanvasViewportMetrics | undefined;
+    for (const element of elements) {
+      const ids = this.containerToIds.get(element);
+      if (!ids) continue;
+
+      for (const id of ids) {
+        const entry = this.tracked.get(id);
+        if (entry?.state !== "failed") continue;
+        if (!this.ctx && (!this.useNativeHighlights || entry.inShadowDom)) continue;
+        if (!this.isCurrentSource(entry)) {
+          this.removeBlock(id);
+          continue;
+        }
+
+        viewport ??= this.getViewportMetrics();
+        const rects = measureBlockLineRects(
+          entry.block, viewport.cssWidth, viewport.cssHeight, undefined, target
+        );
+        if (rects.some((line) =>
+          event.clientX >= line.left && event.clientX <= line.right &&
+          event.clientY >= line.top && event.clientY <= line.bottom
+        )) {
+          this.onRetryBlock(entry.block, () => this.isCurrentSource(entry));
+          return;
+        }
+      }
+    }
+  };
+
+  private enableRetryClicks(): void {
+    if (!this.onRetryBlock || this.retryClickAttached) return;
+    window.addEventListener("click", this.onRetryClick);
+    this.retryClickAttached = true;
+  }
 
   startSession(blocks: ExtractedTextBlock[]): void {
     this.clearFinishTimer();
@@ -1292,7 +1376,8 @@ export class TranslationOverlay {
         block,
         state: initialState,
         stateChangedAt: now,
-        inShadowDom
+        inShadowDom,
+        sourceNodeValues: block.sourceNodeValues ?? block.nodes.map((node) => node.nodeValue ?? "")
       });
 
       let idSet = this.containerToIds.get(block.container);
@@ -1313,6 +1398,7 @@ export class TranslationOverlay {
       idSet.add(block.id);
     }
 
+    if (initialState === "failed") this.enableRetryClicks();
     this.markHighlightsDirty();
     this.scheduleFrame();
   }
@@ -1365,6 +1451,7 @@ export class TranslationOverlay {
     if (!entry) return;
     entry.state = "failed";
     entry.stateChangedAt = performance.now();
+    this.enableRetryClicks();
     this.markHighlightsDirty();
     this.scheduleFrame();
   }
@@ -1383,6 +1470,7 @@ export class TranslationOverlay {
       }
     }
     this.markHighlightsDirty();
+    this.scheduleFrame();
   }
 
   setStage(kind: ContextProgressStage | "translating", terms?: string[]): void {
@@ -1432,18 +1520,17 @@ export class TranslationOverlay {
 
     this.finishTimer = setTimeout(() => {
       this.finishTimer = null;
-      // Sweep any done-flash blocks that expired while rAF was paused (e.g. background tab)
-      for (const [id, entry] of Array.from(this.tracked.entries())) {
-        if (entry.state === "done-flash") {
+      // Sweep finished blocks even if rAF was paused in a background tab.
+      for (const [id, entry] of this.tracked) {
+        if (entry.state === "done-flash" || (entry.state === "failed" && !this.isCurrentSource(entry))) {
           this.removeBlock(id);
         }
       }
-      // Keep failed highlights visible (if any), otherwise tear down cleanly
-      if (!this.hasFailedBlocks()) {
+      // Failed marks and work started by another pass must survive this teardown.
+      if (this.tracked.size === 0) {
         this.destroy();
       } else {
-        this.flushNativeHighlightsNow();
-        this.stopAnimationLoopIfIdle();
+        this.scheduleFrame();
       }
     }, COMPLETE_TEARDOWN_MS);
   }
@@ -1457,6 +1544,10 @@ export class TranslationOverlay {
 
     window.removeEventListener("scroll", this.onViewportChange, true);
     window.removeEventListener("resize", this.onViewportChange);
+    if (this.retryClickAttached) {
+      window.removeEventListener("click", this.onRetryClick);
+      this.retryClickAttached = false;
+    }
 
     if (this.observer) {
       this.observer.disconnect();
@@ -1493,9 +1584,9 @@ export class TranslationOverlay {
     this.termStageEnteredAt = 0;
   }
 
-  private hasFailedBlocks(): boolean {
+  hasFailedBlocks(): boolean {
     for (const entry of this.tracked.values()) {
-      if (entry.state === "failed") return true;
+      if (entry.state === "failed" && this.isCurrentSource(entry)) return true;
     }
     return false;
   }
@@ -1624,7 +1715,7 @@ export class TranslationOverlay {
       // trim to 1cap + baseline or draw gradients. When Canvas 2D is active, let the
       // canvas render analyzing/queued/translating uniformly and keep CSS highlights
       // for failed underlines (and as a fallback if Canvas 2D is unavailable).
-      if (entry.state === "failed") {
+      if (entry.state === "failed" && this.isCurrentSource(entry)) {
         bucketName = "ycr-failed";
       } else if (!this.ctx) {
         if (entry.state === "analyzing") bucketName = "ycr-analyzing";
@@ -1672,11 +1763,15 @@ export class TranslationOverlay {
     });
   }
 
-  private stopAnimationLoopIfIdle(): void {
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+  private getViewportMetrics(): CanvasViewportMetrics {
+    const fallbackW = document.documentElement?.clientWidth || window.innerWidth || 1280;
+    const fallbackH = document.documentElement?.clientHeight || window.innerHeight || 900;
+    return computeCanvasViewportMetrics(
+      this.canvas?.getBoundingClientRect(),
+      fallbackW,
+      fallbackH,
+      window.devicePixelRatio || 1
+    );
   }
 
   private renderFrame(now: number): void {
@@ -1685,15 +1780,7 @@ export class TranslationOverlay {
       this.syncNativeHighlights();
     }
 
-    const fallbackW = document.documentElement?.clientWidth || window.innerWidth || 1280;
-    const fallbackH = document.documentElement?.clientHeight || window.innerHeight || 900;
-    const canvasRect = this.canvas ? this.canvas.getBoundingClientRect() : null;
-    const vp = computeCanvasViewportMetrics(
-      canvasRect,
-      fallbackW,
-      fallbackH,
-      window.devicePixelRatio || 1
-    );
+    const vp = this.getViewportMetrics();
     const vw = vp.cssWidth;
     const vh = vp.cssHeight;
 
@@ -1777,7 +1864,11 @@ export class TranslationOverlay {
           continue;
         }
 
-        if (entry.state === "failed" && (!this.useNativeHighlights || entry.inShadowDom)) {
+        if (
+          entry.state === "failed" &&
+          (!this.useNativeHighlights || entry.inShadowDom) &&
+          this.isCurrentSource(entry)
+        ) {
           const rects = measureBlockLineRects(entry.block, vw, vh);
           if (this.ctx && rects.length > 0) {
             this.ctx.save();

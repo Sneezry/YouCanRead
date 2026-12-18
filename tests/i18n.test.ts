@@ -169,6 +169,16 @@ describe("i18n runtime resolution, placeholders, and DOM hydration", () => {
     expect(t("actionCancel")).toBe("取消");
   });
 
+  it("uses the bundled catalog after Chrome invalidates an open tab's extension context", () => {
+    const expected = t("errorExtensionReloaded");
+    const throwInvalidated = () => { throw new Error("Extension context invalidated."); };
+    (globalThis as { chrome?: unknown }).chrome = {
+      i18n: { getMessage: throwInvalidated, getUILanguage: throwInvalidated }
+    };
+
+    expect(t("errorExtensionReloaded")).toBe(expected);
+  });
+
   it("renders UI strings across en, zh_CN, and zh_TW locales", () => {
     const signedInSettings: ExtensionSettings = {
       ...DEFAULT_SETTINGS,

@@ -66,6 +66,7 @@ flowchart LR
 
 3. **Stage 3 — Viewport-Prioritized Sense-Constrained Translation (`src/content/pageController.ts`, `src/background/translator.ts`)**
    - Translates the initial viewport (±1.5 screens) first using a fast small first batch, then packs subsequent batches up to 36 items / 4,800 chars and lazily translates far-offscreen content on scroll.
+   - Continues queued translation when the tab is hidden. Visibility changes still refresh viewport promotion and keepalive, but do not gate batch dispatch.
    - Injects concise `pageContext` and entity-annotated glossary metadata (`canonicalName`, `entityType`, verification tier, usage note), applying each glossary translation strictly in its entity/domain sense so ordinary words with the same spelling (e.g., `"at midnight"`) remain natural.
    - Enforces the calibrated style brief and UI/glossary guardrails with genre-aware sampling temperature (`0.12`–`0.28`), sorts glossary terms deterministically, warms Batch 1, and attaches `prompt_cache_key` (GPT) or gated `cache_control` (Claude) with automatic 400 fallback to maximize server-side KV cache hit rates.
    - Re-renders translated text in place and supports lossless restore (`RESTORE_PAGE_ORIGINAL`) at any time.
@@ -105,15 +106,19 @@ YouCanRead intentionally avoids `chrome.notifications`. Progress uses a unified 
 2. **Tab favicon ring (`FaviconProgressIndicator`)** — Animates progress directly in the tab's favicon and shows a green checkmark on completion (persisted while the tab is backgrounded until the user switches back, then restores original `<link rel="icon">` nodes in exact order).
 3. **Per-tab badge & popup (`TabProgressTracker`, `src/popup/`)** — Isolated by `tabId` and persisted to `chrome.storage.session` across Service Worker restarts.
 
+Completion is reported when the page controller has no queued or in-flight work. Far-offscreen content waiting for a scroll does not block completion. An MV3 offscreen document plays a soft confirmation beep when the translation queue drains, including after later scroll-triggered or dynamic work and on completion with partial failures. The opt-in progress cue plays a sequence of six wheel ticks spaced 320 ms apart on progress updates, at most once every eight seconds across tabs. It stops on completion, cancellation, or mute and never loops. Translation settings let users toggle and preview each cue independently. See [`public/audio/NOTICE.txt`](../public/audio/NOTICE.txt) for the sources and separate audio license.
+
 Canvas overlays (`translationOverlay.ts`) measure backing dimensions and DPR scale directly from the canvas element's CSS `getBoundingClientRect()` to eliminate horizontal drift on pages using `scrollbar-gutter: stable`.
+
+Clicking near a red dotted failure underline retries only its text block in the current translation session. The hit area follows the rendered text without inserting an interactive layer or intercepting links, controls, or text selection. A failed retry leaves the underline available for another attempt; a successful retry clears it and follows the same completion queue as other translation work.
 
 ## MV3 Service Worker & SPA Resilience
 
-- **Transport recovery (`src/shared/runtimeMessaging.ts`):** Uses a `ServiceWorkerKeepalive` port during active translation and retries transient SW disconnects with a wake poke, without double-sending timed-out `TRANSLATE_BATCH` calls or blacklisting DOM nodes on transport failures.
+- **Transport recovery (`src/shared/runtimeMessaging.ts`):** Uses a `ServiceWorkerKeepalive` port during active translation and retries transient SW disconnects with a wake poke, without double-sending timed-out `TRANSLATE_BATCH` calls or blacklisting DOM nodes on transport failures. An extension reload invalidates scripts already running in open tabs; those scripts fall back to bundled UI strings and do not replay obsolete progress or audio cues. Refresh the page to attach a fresh script.
 - **SPA virtual routing (`src/shared/urlRoute.ts`, `pageController.ts`):** Ignores hash/minor query changes, aborts stale requests on pathname or content-query changes, lazily recovers page briefs, shares a single `MutationObserver` across `document.body` and ShadowRoots, and applies debounce/budget guards on high-frequency live widgets.
 
 ## Build, Icons & Release Pipeline
 
-- **Dual zero-dependency build (`scripts/build.mjs`):** Bundles `background.js`, `options.js`, `glossary.js`, `cache.js`, `usage.js`, `popup.js` (ESM) and `content.js` (IIFE) via Bun (`bun run build`) or esbuild (`npm run build:node`), copying `public/` verbatim into `dist/`.
+- **Dual zero-dependency build (`scripts/build.mjs`):** Bundles `background.js`, `options.js`, `glossary.js`, `cache.js`, `usage.js`, `popup.js`, `translation-sound.js` (ESM) and `content.js` (IIFE) via Bun (`bun run build`) or esbuild (`npm run build:node`), copying `public/` verbatim into `dist/`.
 - **SVG icon source of truth (`public/icons/logo.svg`, `scripts/generate-icons.mjs`):** UI pages render `logo.svg` directly; `bun run icons` rasterizes `icon-{16,32,48,128}.png` via headless Chrome/Edge (or `resvg`/`rsvg-convert` fallback) with per-size vector dimensions.
 - **Deterministic packaging & CWS API v2 (`scripts/package.mjs`, `scripts/publish-cws.mjs`):** Validates `dist/manifest.json` integrity and version alignment, produces reproducible POSIX ZIPs + SHA256 files, and publishes via Chrome Web Store API v2 (`:upload`, `:fetchStatus`, `:publish`).

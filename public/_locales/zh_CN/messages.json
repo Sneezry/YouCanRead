@@ -218,6 +218,18 @@
   "optionsStyleHumorousHint": {
     "message": "文档严谨、博客轻松、帖子更风趣"
   },
+  "optionsCompletionSoundLabel": {
+    "message": "翻译完成提示音"
+  },
+  "optionsProgressSoundLabel": {
+    "message": "翻译过程音效"
+  },
+  "optionsSoundPreview": {
+    "message": "试听"
+  },
+  "optionsSoundPreviewError": {
+    "message": "无法播放音效。"
+  },
   "optionsStyleCacheLabel": {
     "message": "风格缓存"
   },

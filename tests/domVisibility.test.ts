@@ -529,7 +529,7 @@ describe("domVisibility & invisible content filtering", () => {
           overflowY: "hidden",
           whiteSpace: "nowrap"
         },
-        rect: { left: 100, top: 120, width: 220, height: 22 }
+        rect: { left: 100, top: 120, width: 220, height: 21 }
       },
       [titleText]
     );
@@ -566,6 +566,14 @@ describe("domVisibility & invisible content filtering", () => {
       expect(rects[0]!.bottom).toBeLessThan(142);
       expect(rects[0]!.height).toBeGreaterThan(12);
       expect(rects[0]!.height).toBeLessThan(20);
+
+      const hotZones = measureBlockLineRects(block, 1280, 900, null, block.container);
+      expect(hotZones).toHaveLength(1);
+      expect(hotZones[0]).toMatchObject({ left: 100, right: 320, bottom: 141 });
+      expect(hotZones[0]!.top).toBeGreaterThan(rects[0]!.top);
+      expect(hotZones[0]!.top).toBeLessThan(rects[0]!.bottom - 1);
+      const coveringSibling = d.el("span", { rect: clampedTitle.rect });
+      expect(measureBlockLineRects(block, 1280, 900, null, coveringSibling as unknown as Element)).toEqual([]);
     } finally {
       (globalThis as unknown as { document: unknown }).document = prevDocument;
     }

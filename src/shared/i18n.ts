@@ -1,6 +1,7 @@
 import enMessages from "../../public/_locales/en/messages.json";
 import zhCNMessages from "../../public/_locales/zh_CN/messages.json";
 import zhTWMessages from "../../public/_locales/zh_TW/messages.json";
+import { isExtensionContextInvalidation } from "./extensionContext.js";
 
 export type SupportedLocale = "en" | "zh_CN" | "zh_TW";
 export type MessageKey = keyof typeof enMessages;
@@ -39,8 +40,12 @@ export function getUiLanguage(): string {
     return localeOverride.replace(/_/g, "-");
   }
   if (typeof chrome !== "undefined" && typeof chrome.i18n?.getUILanguage === "function") {
-    const uiLang = chrome.i18n.getUILanguage();
-    if (uiLang) return uiLang.replace(/_/g, "-");
+    try {
+      const uiLang = chrome.i18n.getUILanguage();
+      if (uiLang) return uiLang.replace(/_/g, "-");
+    } catch (error) {
+      if (!isExtensionContextInvalidation(error)) throw error;
+    }
   }
   if (typeof navigator !== "undefined" && typeof navigator.language === "string" && navigator.language) {
     return navigator.language.replace(/_/g, "-");

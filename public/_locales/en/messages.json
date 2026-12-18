@@ -218,6 +218,18 @@
   "optionsStyleHumorousHint": {
     "message": "Rigorous on docs, light on blogs, playful on forums"
   },
+  "optionsCompletionSoundLabel": {
+    "message": "Completion sound"
+  },
+  "optionsProgressSoundLabel": {
+    "message": "Translation progress sound"
+  },
+  "optionsSoundPreview": {
+    "message": "Preview"
+  },
+  "optionsSoundPreviewError": {
+    "message": "Couldn't play the sound."
+  },
   "optionsStyleCacheLabel": {
     "message": "Cache on style change"
   },

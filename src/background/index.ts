@@ -52,7 +52,8 @@ import {
   saveSettings,
   setCachedBriefInSession,
   setCachedCopilotSession,
-  setDeviceFlowState
+  setDeviceFlowState,
+  SETTINGS_KEY
 } from "../shared/storage.js";
 import {
   clearTokenUsageStore,
@@ -106,6 +107,11 @@ import {
   resolveInferenceSession
 } from "./githubAuth.js";
 import { TabProgressTracker } from "./tabProgressTracker.js";
+import {
+  playTranslationCompletionSound,
+  playTranslationProgressSound,
+  stopTranslationProgressSound
+} from "./translationSound.js";
 import { translateBatch } from "./translator.js";
 
 const BRIEF_URL_CACHE_MAX_ENTRIES = 50;
@@ -696,9 +702,17 @@ async function withSwKeepalive<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+function logTranslationSoundError(error: unknown): void {
+  console.warn("YouCanRead could not play translation audio:", error);
+}
+
 const tabProgressTracker = new TabProgressTracker({
-  onStateChange: (tabId) => {
+  onStateChange: (tabId, state) => {
     void contextMenuController.syncForTab(tabId);
+    const sound = state?.status === "progress"
+      ? playTranslationProgressSound(tabId)
+      : stopTranslationProgressSound(tabId);
+    void sound.catch(logTranslationSoundError);
   }
 });
 
@@ -2338,6 +2352,9 @@ async function handleMessage(
 
     case "ABORT_SESSION": {
       abortSession(request.sessionId);
+      if (sender.frameId === 0 && sender.tab?.id !== undefined) {
+        void stopTranslationProgressSound(sender.tab.id).catch(logTranslationSoundError);
+      }
       return { ok: true };
     }
 
@@ -2352,6 +2369,14 @@ async function handleMessage(
         targetLanguageLabel: request.targetLanguageLabel,
         pageState: request.pageState
       });
+      if (
+        (request.status === "done" || request.status === "warning") &&
+        request.playCompletionSound &&
+        sender.frameId === 0 &&
+        sender.tab?.id !== undefined
+      ) {
+        await playTranslationCompletionSound(sender.tab.id).catch(logTranslationSoundError);
+      }
       return { ok: true };
     }
 
@@ -2520,6 +2545,13 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 chrome.runtime.onStartup.addListener(() => {
   void contextMenuController.initialize();
+});
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  const settings = changes[SETTINGS_KEY];
+  if (areaName === "local" && settings && settings.newValue?.progressSoundEnabled !== true) {
+    void stopTranslationProgressSound().catch(logTranslationSoundError);
+  }
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {

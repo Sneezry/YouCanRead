@@ -3,6 +3,7 @@ import { t } from "../shared/i18n.js";
 import { computeTranslationProgress, contextStageToProgress } from "../shared/progress.js";
 import {
   BackgroundTransportError,
+  isExtensionContextValid,
   sendRuntimeMessage,
   ServiceWorkerKeepalive,
   type SendRuntimeMessageOptions
@@ -98,6 +99,8 @@ const INLINE_WRAPPER_TAGS = new Set([
   "ABBR",
   "TIME"
 ]);
+
+type CompletionWarning = "statusPartialFailure" | "statusPartialDynamicFailure" | "statusDynamicPaused";
 
 interface NavigationLikeEventTarget {
   addEventListener: (type: string, listener: () => void) => void;
@@ -329,9 +332,7 @@ export class PageTranslationController {
   private dynamicCharsUsed = 0;
   private dynamicBudgetNotified = false;
 
-  // P0 guardrail: background tab pause
   private visibilityListenerAttached = false;
-  private visibilityWaiters = new Set<() => void>();
 
   // P0 SPA virtual-route monitor
   private routeListenersAttached = false;
@@ -349,27 +350,28 @@ export class PageTranslationController {
   private isFlushingLazy = false;
 
   private readonly onLazyScroll = (): void => {
-    if ((this.deferredByContainer.size === 0 && this.pendingLazyBlocks.size === 0) || !this.isPageVisible()) {
+    if (this.deferredByContainer.size === 0 && this.pendingLazyBlocks.size === 0) {
       return;
     }
     if (this.lazyScrollTimer) clearTimeout(this.lazyScrollTimer);
     this.lazyScrollTimer = setTimeout(() => {
       this.lazyScrollTimer = null;
       this.promoteVisibleDeferredBlocks();
-      if (
-        this.pendingLazyBlocks.size > 0 &&
-        this.state === "translated" &&
-        this.isPageVisible()
-      ) {
+      if (this.pendingLazyBlocks.size > 0 && this.state === "translated") {
         this.scheduleLazyFlush();
       }
+      this.reportCompletionIfIdle();
     }, LAZY_FLUSH_DEBOUNCE_MS);
   };
 
-  private readonly overlay = new TranslationOverlay();
+  private readonly retryingBlocks = new Map<ExtractedTextBlock, () => boolean>();
+  private readonly overlay = new TranslationOverlay((block, isCurrent) => {
+    void this.retryFailedBlock(block, isCurrent);
+  });
   private readonly progressIndicator = new PageProgressIndicator();
   private incrementalNoticeCounter = 0;
   private lastProgressSignature = "";
+  private pendingCompletion: { sessionId: string; warning?: CompletionWarning; playSound: boolean } | null = null;
 
   private readonly getOriginalTextForNode = (node: Text): string | undefined =>
     this.originalNodeText.get(node);
@@ -393,7 +395,6 @@ export class PageTranslationController {
   private readonly onVisibilityChange = (): void => {
     this.syncSwKeepalive();
     if (!this.isPageVisible()) return;
-    this.wakeVisibilityWaiters();
 
     if (this.pendingSpaRouteReload) {
       this.scheduleSpaRouteReload(SPA_CONTENT_RETRY_DEBOUNCE_MS);
@@ -407,11 +408,7 @@ export class PageTranslationController {
       if (this.pendingLazyBlocks.size > 0) {
         this.scheduleLazyFlush();
       }
-      if (this.pendingFastCacheRoots.size > 0 && this.identityCache.size > 0) {
-        this.scheduleFastCachePass();
-      } else if (this.pendingDynamicRoots.size > 0) {
-        this.scheduleDynamicTranslation();
-      }
+      this.schedulePendingMutationWork();
     }
   };
 
@@ -491,6 +488,7 @@ export class PageTranslationController {
     this.activeIdentityScope = this.computeCurrentIdentityScope(targetLanguage);
     this.activeRouteUrl = window.location.href;
     this.pendingSpaRouteReload = false;
+    this.pendingCompletion = null;
     this.resetDynamicBudget();
     this.pendingDynamicRoots.clear();
     this.pendingFastCacheRoots.clear();
@@ -687,41 +685,13 @@ export class PageTranslationController {
       this.flushIdentityCacheWrites(targetLanguage);
       this.state = "translated";
       this.syncSwKeepalive();
-      this.overlay.complete();
-
-      const remainingDeferred = this.countDeferredBlocks();
-      if (failedBlocks > 0) {
-        this.reportTabProgress({
-          sessionId,
-          status: "warning",
-          message: t("statusPartialFailure"),
-          progress: 100
-        });
-      } else if (remainingDeferred > 0) {
-        this.reportTabProgress({
-          sessionId,
-          status: "done",
-          message: t("statusScrollForMore"),
-          progress: 100
-        });
-      } else {
-        this.reportTabProgress({
-          sessionId,
-          status: "done",
-          message: t("popupDoneTitle", targetLanguageLabel),
-          progress: 100
-        });
-      }
 
       // If user scrolled during initial pass or new mutations arrived, process them now
-      if (this.isPageVisible()) {
-        if (this.pendingLazyBlocks.size > 0) {
-          this.scheduleLazyFlush();
-        }
-        if (this.pendingDynamicRoots.size > 0) {
-          this.scheduleDynamicTranslation();
-        }
+      if (this.pendingLazyBlocks.size > 0) {
+        this.scheduleLazyFlush();
       }
+      this.schedulePendingMutationWork();
+      this.recordCompletion(sessionId, failedBlocks > 0 ? "statusPartialFailure" : undefined);
     } catch (error) {
       if (token !== this.runToken) return;
       this.overlay.destroy();
@@ -813,11 +783,24 @@ export class PageTranslationController {
     });
   }
 
+  private sendPageSignal(message: Extract<
+    BackgroundRequest,
+    { type: "REPORT_TAB_PROGRESS" | "CLEAR_TAB_PROGRESS" | "ABORT_SESSION" }
+  >): void {
+    if (!isExtensionContextValid()) return;
+    // Replaying a progress report could overwrite a later status or duplicate a cue.
+    void sendToBackground(message, { retries: 0 }).catch((error: unknown) => {
+      if (error instanceof BackgroundTransportError && error.code === "context_invalidated") return;
+      console.warn(`YouCanRead could not send ${message.type}:`, error);
+    });
+  }
+
   private reportTabProgress(params: {
     sessionId: string;
     status: Exclude<TabProgressStatus, "idle">;
     message: string;
     progress?: number;
+    playCompletionSound?: boolean;
   }): void {
     if (window !== window.top) return;
     const signature = `${params.sessionId}|${params.status}|${this.state}|${params.message}|${params.progress ?? ""}`;
@@ -831,32 +814,63 @@ export class PageTranslationController {
       progress: params.progress
     });
 
-    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
-    void chrome.runtime
-      .sendMessage({
-        type: "REPORT_TAB_PROGRESS",
-        sessionId: params.sessionId,
-        status: params.status,
-        message: params.message,
-        progress: params.progress,
-        pageState: this.state,
-        ...(this.activeLanguage ? { targetLanguage: this.activeLanguage } : {}),
-        ...(this.activeLanguageLabel ? { targetLanguageLabel: this.activeLanguageLabel } : {})
-      } as BackgroundRequest)
-      .catch(() => {});
+    this.sendPageSignal({
+      type: "REPORT_TAB_PROGRESS",
+      sessionId: params.sessionId,
+      status: params.status,
+      message: params.message,
+      progress: params.progress,
+      pageState: this.state,
+      ...(params.playCompletionSound ? { playCompletionSound: true } : {}),
+      ...(this.activeLanguage ? { targetLanguage: this.activeLanguage } : {}),
+      ...(this.activeLanguageLabel ? { targetLanguageLabel: this.activeLanguageLabel } : {})
+    });
+  }
+
+  private recordCompletion(sessionId: string, warning?: CompletionWarning, playSound = true): void {
+    const previous = this.pendingCompletion;
+    const notice = !warning && previous?.warning ? previous : { sessionId, warning };
+    this.pendingCompletion = { ...notice, playSound: playSound || previous?.playSound === true };
+    this.reportCompletionIfIdle();
+  }
+
+  private reportCompletionIfIdle(): void {
+    const completion = this.pendingCompletion;
+    if (
+      !completion ||
+      this.state !== "translated" ||
+      this.pendingSpaRouteReload ||
+      this.isFlushingLazy ||
+      this.isFlushingDynamic ||
+      this.retryingBlocks.size > 0 ||
+      this.lazyScrollTimer !== null ||
+      this.pendingLazyBlocks.size > 0 ||
+      this.pendingFastCacheRoots.size > 0 ||
+      this.pendingDynamicRoots.size > 0
+    ) {
+      return;
+    }
+
+    this.pendingCompletion = null;
+    const warning = completion.warning ??
+      (this.overlay.hasFailedBlocks() ? "statusPartialFailure" : undefined);
+    this.overlay.complete();
+    this.reportTabProgress({
+      sessionId: completion.sessionId,
+      status: warning ? "warning" : "done",
+      message: warning ? t(warning) : (this.deferredByContainer.size > 0
+        ? t("statusScrollForMore")
+        : t("popupDoneTitle", this.activeLanguageLabel || t("targetLanguageFallback"))),
+      progress: 100,
+      playCompletionSound: completion.playSound
+    });
   }
 
   private clearTabProgress(sessionId?: string): void {
     if (window !== window.top) return;
     this.lastProgressSignature = "";
     this.progressIndicator.reset();
-    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
-    void chrome.runtime
-      .sendMessage({
-        type: "CLEAR_TAB_PROGRESS",
-        ...(sessionId ? { sessionId } : {})
-      } as BackgroundRequest)
-      .catch(() => {});
+    this.sendPageSignal({ type: "CLEAR_TAB_PROGRESS", ...(sessionId ? { sessionId } : {}) });
   }
 
   private isTinyOrHiddenSubframe(): boolean {
@@ -888,24 +902,6 @@ export class PageTranslationController {
     window.removeEventListener("pagehide", this.onPageHide);
     this.visibilityListenerAttached = false;
     this.swKeepalive.stop();
-    this.wakeVisibilityWaiters();
-  }
-
-  private wakeVisibilityWaiters(): void {
-    for (const resolve of this.visibilityWaiters) {
-      resolve();
-    }
-    this.visibilityWaiters.clear();
-  }
-
-  private async waitUntilVisible(token: number): Promise<boolean> {
-    while (!this.isPageVisible()) {
-      if (token !== this.runToken) return false;
-      await new Promise<void>((resolve) => {
-        this.visibilityWaiters.add(resolve);
-      });
-    }
-    return token === this.runToken;
   }
 
   private getNavigationApi(): NavigationLikeEventTarget | null {
@@ -960,15 +956,13 @@ export class PageTranslationController {
     // Meaningful virtual route change: abort old route work, drop stale brief, reload after DOM settles
     this.abortInFlightWorkForRouteChange();
     this.pendingSpaRouteReload = true;
-
-    if (this.isPageVisible()) {
-      this.scheduleSpaRouteReload(SPA_SETTLE_DEBOUNCE_MS);
-    }
+    this.scheduleSpaRouteReload(SPA_SETTLE_DEBOUNCE_MS);
   }
 
   private abortInFlightWorkForRouteChange(): void {
     this.runToken++;
-    this.wakeVisibilityWaiters();
+    this.pendingCompletion = null;
+    this.retryingBlocks.clear();
     this.overlay.destroy();
     this.progressIndicator.reset();
     this.clearLazyBlocks();
@@ -982,9 +976,7 @@ export class PageTranslationController {
     this.fastCacheScheduled = false;
 
     if (this.activeSessionId) {
-      void chrome.runtime
-        .sendMessage({ type: "ABORT_SESSION", sessionId: this.activeSessionId })
-        .catch(() => {});
+      this.sendPageSignal({ type: "ABORT_SESSION", sessionId: this.activeSessionId });
     }
 
     this.activeBrief = null;
@@ -1030,7 +1022,7 @@ export class PageTranslationController {
     if (!this.pendingSpaRouteReload || this.state === "idle" || !this.activeLanguage) {
       return;
     }
-    if (!this.isPageVisible() || !document.body) {
+    if (!document.body) {
       return;
     }
 
@@ -1295,7 +1287,7 @@ export class PageTranslationController {
               added = true;
             }
           }
-          if (added && this.state === "translated" && this.isPageVisible()) {
+          if (added && this.state === "translated") {
             this.scheduleLazyFlush();
           }
         },
@@ -1375,17 +1367,9 @@ export class PageTranslationController {
       }
     }
 
-    if (added && this.state === "translated" && this.isPageVisible()) {
+    if (added && this.state === "translated") {
       this.scheduleLazyFlush();
     }
-  }
-
-  private countDeferredBlocks(): number {
-    let count = 0;
-    for (const list of this.deferredByContainer.values()) {
-      count += list.length;
-    }
-    return count;
   }
 
   private clearLazyBlocks(): void {
@@ -1424,8 +1408,7 @@ export class PageTranslationController {
       this.isFlushingLazy ||
       this.state !== "translated" ||
       !this.activeLanguage ||
-      !this.activeSessionId ||
-      !this.isPageVisible()
+      !this.activeSessionId
     ) {
       return;
     }
@@ -1434,7 +1417,10 @@ export class PageTranslationController {
       (b) => b.container.isConnected && !b.nodes.every((n) => this.handledNodes.has(n))
     );
     this.pendingLazyBlocks.clear();
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+      this.reportCompletionIfIdle();
+      return;
+    }
 
     this.isFlushingLazy = true;
     const token = this.runToken;
@@ -1526,51 +1512,100 @@ export class PageTranslationController {
         return;
       }
       this.flushIdentityCacheWrites(targetLanguage);
-      this.overlay.complete();
+      this.recordCompletion(noticeSessionId, failed > 0 ? "statusPartialFailure" : undefined);
+    } finally {
+      if (token === this.runToken) {
+        this.isFlushingLazy = false;
+        if (
+          this.deferredByContainer.size === 0 &&
+          this.pendingLazyBlocks.size === 0 &&
+          this.lazyScrollAttached
+        ) {
+          window.removeEventListener("scroll", this.onLazyScroll, true);
+          this.lazyScrollAttached = false;
+        }
+        if (
+          !hadTransportError &&
+          this.state === "translated" &&
+          this.pendingLazyBlocks.size > 0 &&
+          (this.activeBrief !== null ||
+            Date.now() - this.lastBriefRecoveryFailureAt >= BRIEF_RECOVERY_COOLDOWN_MS)
+        ) {
+          this.scheduleLazyFlush();
+        }
+        this.reportCompletionIfIdle();
+      }
+    }
+  }
 
-      const remaining = this.countDeferredBlocks();
-      if (failed > 0) {
+  private async retryFailedBlock(block: ExtractedTextBlock, isCurrent: () => boolean): Promise<void> {
+    const { runToken: token, activeSessionId: sessionId, activeLanguage: targetLanguage } = this;
+    if (
+      this.state !== "translated" ||
+      this.pendingSpaRouteReload ||
+      !sessionId ||
+      !targetLanguage ||
+      this.retryingBlocks.has(block) ||
+      !isCurrent()
+    ) {
+      return;
+    }
+
+    this.retryingBlocks.set(block, isCurrent);
+    const noticeSessionId = `${sessionId}:retry:${++this.incrementalNoticeCounter}`;
+    let succeeded = false;
+    try {
+      this.overlay.addBlocks([block], "queued");
+      this.overlay.setStage("translating");
+      const brief = await this.ensureActiveBrief(sessionId, targetLanguage, [block], token);
+      if (token !== this.runToken || !brief || !isCurrent()) return;
+
+      this.reportTabProgress({
+        sessionId: noticeSessionId,
+        status: "progress",
+        message: t("progressTranslatingMore"),
+        progress: computeTranslationProgress(0, 1, "incremental")
+      });
+
+      // One explicit retry for this failed block, without another automatic recovery pass.
+      const result = await this.processBlocks(
+        [block],
+        sessionId,
+        targetLanguage,
+        brief,
+        token,
+        (ev) => { succeeded ||= ev.succeeded > 0; },
+        false
+      );
+      if (token !== this.runToken || result.transportError) return;
+
+      if (succeeded) {
+        this.flushIdentityCacheWrites(targetLanguage);
+        const pending = this.pendingCompletion;
+        if (pending && pending.warning !== "statusDynamicPaused" && !this.overlay.hasFailedBlocks()) {
+          pending.warning = undefined;
+        }
+      }
+      this.recordCompletion(noticeSessionId, undefined, succeeded);
+    } catch (error) {
+      if (token === this.runToken) {
         this.reportTabProgress({
           sessionId: noticeSessionId,
-          status: "warning",
-          message: t("statusPartialFailure"),
-          progress: 100
-        });
-      } else if (remaining > 0) {
-        this.reportTabProgress({
-          sessionId: noticeSessionId,
-          status: "done",
-          message: t("statusScrollForMore"),
-          progress: 100
-        });
-      } else {
-        this.reportTabProgress({
-          sessionId: noticeSessionId,
-          status: "done",
-          message: t("popupDoneTitle", this.activeLanguageLabel || t("targetLanguageFallback")),
-          progress: 100
+          status: "error",
+          message: error instanceof Error ? error.message : String(error)
         });
       }
     } finally {
-      this.isFlushingLazy = false;
-      if (
-        this.deferredByContainer.size === 0 &&
-        this.pendingLazyBlocks.size === 0 &&
-        this.lazyScrollAttached
-      ) {
-        window.removeEventListener("scroll", this.onLazyScroll, true);
-        this.lazyScrollAttached = false;
-      }
-      if (
-        !hadTransportError &&
-        token === this.runToken &&
-        this.state === "translated" &&
-        this.pendingLazyBlocks.size > 0 &&
-        this.isPageVisible() &&
-        (this.activeBrief !== null ||
-          Date.now() - this.lastBriefRecoveryFailureAt >= BRIEF_RECOVERY_COOLDOWN_MS)
-      ) {
-        this.scheduleLazyFlush();
+      if (token === this.runToken) {
+        this.retryingBlocks.delete(block);
+        if (!succeeded) {
+          if (isCurrent()) {
+            this.overlay.addBlocks([block], "failed");
+          } else {
+            this.overlay.removeBlock(block.id);
+          }
+        }
+        this.reportCompletionIfIdle();
       }
     }
   }
@@ -1888,7 +1923,10 @@ export class PageTranslationController {
       onProgress?.({ succeeded: cacheHitCount, failed: 0 });
     }
 
-    const batches = buildBatches(blocksToTranslate);
+    const currentBlocks = this.retryingBlocks.size > 0
+      ? blocksToTranslate.filter((block) => this.retryingBlocks.get(block)?.() !== false)
+      : blocksToTranslate;
+    const batches = buildBatches(currentBlocks);
     if (batches.length === 0) {
       await this.translateExtrasOnly(
         preparedExtras,
@@ -1917,7 +1955,7 @@ export class PageTranslationController {
         ? preparedExtras
         : undefined;
 
-    if (!(await this.waitUntilVisible(token))) return { transportError: null };
+    if (token !== this.runToken) return { transportError: null };
     await this.executeBatchWithRecovery(
       batches[0]!,
       sessionId,
@@ -1941,7 +1979,7 @@ export class PageTranslationController {
       let nextIndex = 1;
       const worker = async () => {
         while (nextIndex < batches.length) {
-          if (!(await this.waitUntilVisible(token))) return;
+          if (token !== this.runToken) return;
           const batchIndex = nextIndex++;
           if (batchIndex >= batches.length) return;
           const batch = batches[batchIndex]!;
@@ -2029,6 +2067,7 @@ export class PageTranslationController {
     // Final failure marking (only after recovery pass has been exhausted)
     let finalFailedCount = 0;
     for (const block of missedBlocks) {
+      if (this.retryingBlocks.get(block)?.() === false) continue;
       for (const node of block.nodes) {
         this.handledNodes.add(node);
       }
@@ -2253,6 +2292,7 @@ export class PageTranslationController {
   }
 
   private applySingleBlock(block: ExtractedTextBlock, translated: string): boolean {
+    if (this.retryingBlocks.get(block)?.() === false) return false;
     // Save originals before first mutation
     for (const node of block.nodes) {
       if (!this.originalNodeText.has(node)) {
@@ -2399,11 +2439,18 @@ export class PageTranslationController {
     });
   }
 
+  private schedulePendingMutationWork(): void {
+    if (this.pendingFastCacheRoots.size > 0) {
+      this.scheduleFastCachePass();
+    } else if (this.pendingDynamicRoots.size > 0) {
+      this.scheduleDynamicTranslation();
+    }
+  }
+
   private flushFastCachePass(): void {
     if (
       this.state !== "translated" ||
       !this.activeLanguage ||
-      !this.isPageVisible() ||
       this.pendingSpaRouteReload
     ) {
       return;
@@ -2416,6 +2463,7 @@ export class PageTranslationController {
       if (this.pendingDynamicRoots.size > 0) {
         this.scheduleDynamicTranslation();
       }
+      this.reportCompletionIfIdle();
       return;
     }
 
@@ -2520,6 +2568,7 @@ export class PageTranslationController {
     if (this.pendingDynamicRoots.size > 0) {
       this.scheduleDynamicTranslation();
     }
+    this.reportCompletionIfIdle();
   }
 
   private ensureMutationObserver(): MutationObserver {
@@ -2540,7 +2589,7 @@ export class PageTranslationController {
         const hasNewElement = mutations.some(
           (m) => m.type === "childList" && m.addedNodes.length > 0 && m.target.isConnected
         );
-        if (hasNewElement && this.isPageVisible()) {
+        if (hasNewElement) {
           this.scheduleSpaRouteReload(SPA_CONTENT_RETRY_DEBOUNCE_MS);
         }
         return;
@@ -2615,12 +2664,8 @@ export class PageTranslationController {
         }
       }
 
-      if (this.state === "translated" && this.isPageVisible()) {
-        if (this.pendingFastCacheRoots.size > 0) {
-          this.scheduleFastCachePass();
-        } else if (this.pendingDynamicRoots.size > 0) {
-          this.scheduleDynamicTranslation();
-        }
+      if (this.state === "translated") {
+        this.schedulePendingMutationWork();
       }
     });
 
@@ -2839,12 +2884,7 @@ export class PageTranslationController {
   private notifyDynamicBudgetReached(): void {
     if (this.dynamicBudgetNotified) return;
     this.dynamicBudgetNotified = true;
-    this.reportTabProgress({
-      sessionId: `${this.activeSessionId ?? "ycr"}:budget`,
-      status: "done",
-      message: t("statusDynamicPaused"),
-      progress: 100
-    });
+    this.recordCompletion(`${this.activeSessionId ?? "ycr"}:budget`, "statusDynamicPaused", false);
   }
 
   private async flushDynamicTranslations(): Promise<void> {
@@ -2853,7 +2893,6 @@ export class PageTranslationController {
       this.state !== "translated" ||
       !this.activeLanguage ||
       !this.activeSessionId ||
-      !this.isPageVisible() ||
       this.pendingSpaRouteReload
     ) {
       return;
@@ -2889,41 +2928,30 @@ export class PageTranslationController {
 
       if (token !== this.runToken || result.found === 0) return;
 
-      this.overlay.complete();
-      if (result.failed > 0) {
-        this.reportTabProgress({
-          sessionId: noticeSessionId,
-          status: "warning",
-          message: t("statusPartialDynamicFailure"),
-          progress: 100
-        });
-      } else {
-        this.reportTabProgress({
-          sessionId: noticeSessionId,
-          status: "done",
-          message: t("popupDoneTitle", this.activeLanguageLabel || t("targetLanguageFallback")),
-          progress: 100
-        });
-      }
+      this.recordCompletion(
+        noticeSessionId,
+        result.failed > 0 ? "statusPartialDynamicFailure" : undefined
+      );
     } finally {
-      this.isFlushingDynamic = false;
-      if (
-        token === this.runToken &&
-        this.state === "translated" &&
-        this.pendingDynamicRoots.size > 0 &&
-        this.isPageVisible() &&
-        !this.pendingSpaRouteReload &&
-        (this.activeBrief !== null ||
-          Date.now() - this.lastBriefRecoveryFailureAt >= BRIEF_RECOVERY_COOLDOWN_MS)
-      ) {
-        this.scheduleDynamicTranslation();
+      if (token === this.runToken) {
+        this.isFlushingDynamic = false;
+        if (
+          this.state === "translated" &&
+          this.pendingDynamicRoots.size > 0 &&
+          !this.pendingSpaRouteReload &&
+          (this.activeBrief !== null ||
+            Date.now() - this.lastBriefRecoveryFailureAt >= BRIEF_RECOVERY_COOLDOWN_MS)
+        ) {
+          this.scheduleDynamicTranslation();
+        }
+        this.reportCompletionIfIdle();
       }
     }
   }
 
   private cancelActiveSession(): void {
     this.runToken++;
-    this.wakeVisibilityWaiters();
+    this.retryingBlocks.clear();
     this.overlay.destroy();
     this.clearLazyBlocks();
     this.detachVisibilityListener();
@@ -2933,15 +2961,14 @@ export class PageTranslationController {
     this.isFlushingDynamic = false;
     this.briefRecoveryPromise = null;
     if (this.activeSessionId) {
-      void chrome.runtime
-        .sendMessage({ type: "ABORT_SESSION", sessionId: this.activeSessionId })
-        .catch(() => {});
+      this.sendPageSignal({ type: "ABORT_SESSION", sessionId: this.activeSessionId });
     }
   }
 
   restoreAll(): void {
+    if (this.retryingBlocks.size > 0) this.cancelActiveSession();
     this.runToken++;
-    this.wakeVisibilityWaiters();
+    this.pendingCompletion = null;
     this.overlay.destroy();
     this.clearLazyBlocks();
     this.detachVisibilityListener();
